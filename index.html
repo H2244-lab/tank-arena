@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>TANK ARENA — 坦克动荡 AI 算法对抗平台</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div class="arena-shell">
+    <!-- TOP BROADCAST BAR -->
+    <header class="top-bar">
+      <div class="brand-group">
+        <div class="brand-title">TANK ARENA</div>
+        <span class="mobile-watch-badge">AI 观战</span>
+        <div class="mode-tabs" role="tablist" aria-label="游戏模式">
+          <button class="mode-tab active" data-mode="ai-arena" role="tab">观看 AI 对战</button>
+          <button class="mode-tab" data-mode="human-vs-ai" role="tab">人机对战</button>
+          <button class="mode-tab" data-mode="pvp" role="tab">真人对战</button>
+        </div>
+      </div>
+
+      <div class="broadcast-meta" id="broadcastMeta">
+        SEASON 1 <span class="meta-sub">SMALL MAP EXHIBITION</span> free-for-all <span class="meta-sub">game 1/100</span>
+      </div>
+
+      <div class="top-right">
+        <div class="elapsed-clock" id="elapsedClock">0:00.0</div>
+        <button class="btn btn-blue" id="btnOpenBots">+ AI 算法库</button>
+        <button class="btn" id="btnOpenPrompt">复制 AI 提示词</button>
+        <button class="btn" id="btnOpenSetup">阵容 / 设置</button>
+      </div>
+    </header>
+
+    <!-- MAIN ARENA + SIDEBAR -->
+    <main class="stage-grid">
+      <section class="canvas-panel">
+        <canvas id="arenaCanvas"></canvas>
+
+        <div class="replay-badge" id="replayBadge">
+          <span>回放模式</span>
+          <span id="replaySeedLabel"></span>
+          <button class="btn btn-sm" id="btnExitReplay" style="margin-left:4px;padding:2px 6px;">退出回放</button>
+        </div>
+
+        <div class="canvas-banner" id="canvasBanner">
+          <span class="banner-dot" id="bannerDot"></span>
+          <span id="bannerText">ROUND OVER</span>
+        </div>
+
+        <div class="empty-arena-overlay" id="emptyArenaOverlay">
+          <div class="empty-arena-card">
+            <div class="empty-arena-title" id="emptyArenaTitle">暂无已接入的 AI 算法</div>
+            <div class="empty-arena-desc" id="emptyArenaDesc">请先复制提示词发给各大 AI，再将生成的代码粘贴接入赛场。</div>
+            <div class="empty-arena-actions">
+              <button class="btn btn-blue" id="btnEmptyAddBot">+ 接入 AI 算法</button>
+              <button class="btn" id="btnEmptyCopyPrompt">复制 AI 提示词</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="human-controls-hint" id="humanControlsHint"></div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <span class="sidebar-title">TANKS</span>
+          <span class="sidebar-rule">win = last tank standing</span>
+        </div>
+
+        <div class="tank-status-list" id="tankStatusList"></div>
+
+        <div class="time-left-box">
+          <span class="time-left-label">TIME LEFT</span>
+          <span class="time-left-value" id="timeLeftValue">2:00.0</span>
+        </div>
+
+        <div class="control-section">
+          <div class="control-label">对局控制</div>
+          <div class="control-row">
+            <button class="btn btn-primary" id="btnPlayPause">暂停</button>
+            <button class="btn" id="btnNextRound">下一局</button>
+            <button class="btn" id="btnResetScores" title="清空当前累计胜场">清零</button>
+          </div>
+        </div>
+
+        <div class="control-section" id="speedSection">
+          <div class="control-label">观战倍速</div>
+          <div class="speed-pills">
+            <button class="btn speed-btn active-toggle" data-speed="1">1x</button>
+            <button class="btn speed-btn" data-speed="2">2x</button>
+            <button class="btn speed-btn" data-speed="4">4x</button>
+            <button class="btn speed-btn" data-speed="8">8x</button>
+          </div>
+        </div>
+
+        <div class="control-section" id="batchSection">
+          <div class="control-label">后台极速批跑（无头引擎）</div>
+          <div class="batch-box">
+            <div class="control-row">
+              <button class="btn btn-sm" id="btnBatch50">跑 50 局</button>
+              <button class="btn btn-sm" id="btnBatch200">跑 200 局</button>
+              <button class="btn btn-sm btn-danger" id="btnBatchStop" style="display:none;">停止</button>
+            </div>
+            <div class="batch-progress-bar" id="batchProgressBar">
+              <div class="batch-progress-fill" id="batchProgressFill"></div>
+            </div>
+            <div class="batch-status-text" id="batchStatusText">就绪 · 可极速统计胜率并回放任意对局</div>
+            <button class="btn btn-sm" id="btnOpenHistory">查看对局记录 & 回放</button>
+          </div>
+        </div>
+
+        <div class="control-section">
+          <div class="control-label">地图 & 道具</div>
+          <select id="mapPresetSelect" class="select-input">
+            <option value="small">SMALL MAP (9×5 · 视频同款)</option>
+            <option value="medium">MEDIUM MAP (11×7)</option>
+            <option value="large">LARGE MAP (13×8)</option>
+          </select>
+          <div class="control-row">
+            <button class="btn btn-sm active-toggle" id="btnTogglePowerups">经典道具: 开</button>
+            <button class="btn btn-sm" id="btnToggleMute">音效: 开</button>
+            <button class="btn btn-sm" id="btnToggleDebug">弹道线: 关</button>
+          </div>
+          <div class="powerup-legend" id="powerupLegend">
+            <span class="pu-chip" style="--pu:#E11D48">激光</span>
+            <span class="pu-chip" style="--pu:#D97706">机枪</span>
+            <span class="pu-chip" style="--pu:#EA580C">破片</span>
+            <span class="pu-chip" style="--pu:#0284C7">导弹</span>
+            <span class="pu-chip" style="--pu:#334155">地雷</span>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- BOTTOM SCOREBOARD (1:1 Exhibition Wins) -->
+    <footer class="scoreboard-bar">
+      <div class="scoreboard-summary">
+        <div class="scoreboard-summary-title" id="scoreboardTitle">EXHIBITION WINS</div>
+        <div class="scoreboard-summary-games" id="scoreboardGames">GAMES = 0</div>
+        <div class="scoreboard-summary-draws" id="scoreboardDraws">DRAWS = 0</div>
+      </div>
+      <div class="scoreboard-items" id="scoreboardItems"></div>
+    </footer>
+  </div>
+
+  <!-- ==================== MODAL 1: BOT LIBRARY & IMPORT ==================== -->
+  <div class="modal-backdrop" id="modalBots">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">AI 算法库 & 接入新算法</h2>
+        <button class="modal-close" data-close="modalBots">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="bot-manager-grid">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="field-label" style="margin-bottom:0;">已接入的 AI 算法</div>
+            <div class="bot-list" id="botLibraryList"></div>
+            <div class="share-pack-box">
+              <button class="btn btn-primary" id="btnExportPack" style="width:100%;">导出内置分享包 (builtin_pack.js)</button>
+              <div class="share-pack-hint">下载后替换项目里的 <code>bots/builtin_pack.js</code>，部署上线或发给别人即可直接内置以上全部 AI。</div>
+            </div>
+          </div>
+          <div class="form-grid">
+            <div class="field-label" style="font-size:13px;color:var(--text-primary);">接入其他 AI 编写的新算法</div>
+            <div class="form-row-2">
+              <div>
+                <label class="field-label" for="inputBotName">算法 / 模型名称</label>
+                <input id="inputBotName" class="text-input" type="text" placeholder="例如：Claude 4.5 / GPT-5 / Qwen" />
+              </div>
+              <div>
+                <label class="field-label" for="inputBotAuthor">备注 / 版本</label>
+                <input id="inputBotAuthor" class="text-input" type="text" placeholder="例如：Prompt v1 / 外部导入" />
+              </div>
+            </div>
+            <div>
+              <label class="field-label">坦克颜色</label>
+              <div class="color-swatches" id="botColorSwatches"></div>
+            </div>
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <label class="field-label" for="inputBotCode" style="margin:0;">粘贴 AI 生成的 JS 代码（支持直接带 ```js 代码块）</label>
+                <label class="btn btn-sm" style="cursor:pointer;">
+                  导入 .js 文件
+                  <input type="file" id="inputBotFile" accept=".js,.txt" style="display:none;" />
+                </label>
+              </div>
+              <textarea id="inputBotCode" class="code-textarea" placeholder="function decide(state) {&#10;  // 粘贴大模型返回的完整代码，点击下方“试跑校验并接入”即可加入赛场&#10;  return { throttle: 1, turn: 0, shoot: false };&#10;}"></textarea>
+            </div>
+            <div class="status-banner" id="botImportStatus"></div>
+            <div style="display:flex;gap:8px;justify-content:flex-end;">
+              <button class="btn" id="btnTestBotCode">仅沙箱试跑校验</button>
+              <button class="btn btn-primary" id="btnSaveBotCode">校验并接入赛场</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 2: AI PROMPT CENTER ==================== -->
+  <div class="modal-backdrop" id="modalPrompt">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">发给其他 AI 的标准出题提示词</h2>
+        <button class="modal-close" data-close="modalPrompt">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="margin:0 0 10px;font-size:13px;color:var(--text-secondary);">
+          把下面这段提示词分别发给 <strong>GPT、Claude、Gemini、DeepSeek、豆包、Qwen</strong> 等大模型，把它们返回的代码直接复制到「+ AI 算法库」即可同台竞技（所有物理参数与本引擎 100% 对齐）。
+        </p>
+        <textarea id="promptTextarea" class="prompt-box" readonly></textarea>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modalPrompt">关闭</button>
+        <button class="btn btn-primary" id="btnCopyPrompt">一键复制完整提示词</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 3: MODE & ROSTER SETUP ==================== -->
+  <div class="modal-backdrop" id="modalSetup">
+    <div class="modal-card modal-narrow">
+      <div class="modal-header">
+        <h2 class="modal-title" id="setupModalTitle">阵容与赛制设置</h2>
+        <button class="modal-close" data-close="modalSetup">&times;</button>
+      </div>
+      <div class="modal-body" id="setupModalBody"></div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modalSetup">取消</button>
+        <button class="btn btn-primary" id="btnApplySetup">应用并开始新比赛</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL 4: MATCH HISTORY & REPLAY ==================== -->
+  <div class="modal-backdrop" id="modalHistory">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 class="modal-title">对局记录与确定性回放</h2>
+        <button class="modal-close" data-close="modalHistory">&times;</button>
+      </div>
+      <div class="modal-body" style="padding:0;">
+        <div style="max-height:460px;overflow-y:auto;">
+          <table class="history-table">
+            <thead>
+              <tr>
+                <th>局号</th>
+                <th>胜者</th>
+                <th>用时</th>
+                <th>总击杀</th>
+                <th>地图种子</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn" data-close="modalHistory">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <!-- Core Deterministic Engine (Classic scripts so opening file://index.html directly works 100%!) -->
+  <script src="js/prng.js"></script>
+  <script src="js/maze.js"></script>
+  <script src="js/physics.js"></script>
+  <script src="js/bot-api.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/renderer.js"></script>
+  <script src="js/prompt-template.js"></script>
+
+  <!-- Shareable Built-in AI Pack (Export from "+ AI 算法库" and drop here to share with others!) -->
+  <script src="bots/builtin_pack.js"></script>
+
+  <!-- Main Application Controller -->
+  <script src="js/app.js"></script>
+</body>
+</html>
