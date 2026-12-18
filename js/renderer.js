@@ -460,6 +460,20 @@
 
       drawTankBody(ctx, t.x, t.y, t.angle, t.color, 1, t.weapon);
 
+      // Pulsing stuck-in-place warning halo & badge on canvas
+      if (t.isStuck) {
+        const pulse = 0.5 + 0.5 * Math.sin(match.timeElapsed * 12);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.radius + 6 + pulse * 5, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(239, 68, 68, ${0.45 + pulse * 0.45})`;
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([5, 3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
       if (t.isHuman) {
         ctx.beginPath();
         ctx.arc(t.x, t.y, t.radius + 5.5, 0, Math.PI * 2);
@@ -482,6 +496,29 @@
       ctx.strokeText(labelText, t.x, labelY);
       ctx.fillStyle = t.color;
       ctx.fillText(labelText, t.x, labelY);
+
+      if (t.isStuck) {
+        const warnText = `⚠ 卡死 ${t.stuckTime.toFixed(1)}s`;
+        ctx.save();
+        ctx.font = '800 11px "Inter", "Segoe UI", system-ui, sans-serif';
+        const tw = ctx.measureText(warnText).width;
+        const bw = tw + 12;
+        const bh = 18;
+        const bx = Math.max(4, Math.min(maze.width - bw - 4, t.x - bw / 2));
+        const by = labelY > 34 ? labelY - 33 : Math.min(maze.height - bh - 4, t.y + 20);
+        ctx.fillStyle = '#FEF2F2';
+        ctx.strokeStyle = '#EF4444';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, bw, bh, 5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#B91C1C';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(warnText, bx + bw / 2, by + bh / 2 + 0.5);
+        ctx.restore();
+      }
     }
 
     ctx.restore();

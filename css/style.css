@@ -452,9 +452,19 @@ button, input, select, textarea {
 .tank-row-name {
   font-size: 13.5px;
   font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
+}
+
+.tank-row-name-text {
+  overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .tank-row-tag {
@@ -464,8 +474,7 @@ button, input, select, textarea {
   border-radius: 4px;
   background: #edf2ff;
   color: #3b5bdb;
-  margin-left: 4px;
-  vertical-align: middle;
+  flex-shrink: 0;
 }
 
 .tank-weapon-pill {
@@ -474,8 +483,24 @@ button, input, select, textarea {
   padding: 1px 5px;
   border-radius: 4px;
   color: #ffffff;
-  margin-left: 4px;
-  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.tank-stuck-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #fef2f2;
+  color: #dc2626;
+  border: 1px solid #fca5a5;
+  flex-shrink: 0;
+  animation: stuckPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes stuckPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
 }
 
 .powerup-legend {
@@ -870,6 +895,36 @@ button, input, select, textarea {
   font-size: 12px;
   color: var(--text-secondary);
   line-height: 1.4;
+}
+
+.bot-color-editor {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+
+.bot-color-editor .swatch-btn {
+  width: 19px;
+  height: 19px;
+}
+
+.bot-color-custom {
+  width: 24px;
+  height: 21px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.toast.toast-warn {
+  background: #991b1b;
+  box-shadow: 0 6px 20px rgba(153, 27, 27, 0.35);
 }
 
 .form-grid {

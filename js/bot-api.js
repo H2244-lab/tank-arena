@@ -9,8 +9,28 @@
   'use strict';
 
   const STORAGE_KEY = 'tank_arena_custom_bots_v1';
+  const COLOR_OVERRIDE_KEY = 'tank_arena_bot_colors_v1';
   const registry = new Map();
   const order = [];
+  let colorOverrides = {};
+
+  function loadColorOverrides() {
+    try {
+      const raw = global.localStorage.getItem(COLOR_OVERRIDE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') colorOverrides = parsed;
+      }
+    } catch (_) {}
+  }
+
+  function saveColorOverrides() {
+    try {
+      global.localStorage.setItem(COLOR_OVERRIDE_KEY, JSON.stringify(colorOverrides));
+    } catch (_) {}
+  }
+
+  loadColorOverrides();
 
   const PALETTE = [
     '#D93829', // Red (GPT)
@@ -147,11 +167,12 @@
     if (!botDef || !botDef.id || typeof botDef.decide !== 'function') {
       throw new Error('Invalid bot registration: id and decide() are required');
     }
+    const id = String(botDef.id);
     const entry = {
-      id: String(botDef.id),
-      name: String(botDef.name || botDef.id),
+      id,
+      name: String(botDef.name || id),
       author: String(botDef.author || 'Built-in'),
-      color: botDef.color || PALETTE[order.length % PALETTE.length],
+      color: colorOverrides[id] || botDef.color || PALETTE[order.length % PALETTE.length],
       description: String(botDef.description || ''),
       builtin: botDef.builtin !== false,
       code: botDef.code || '',
@@ -162,6 +183,18 @@
     }
     registry.set(entry.id, entry);
     return entry;
+  }
+
+  function updateBotColor(id, newColor) {
+    const bot = registry.get(id);
+    if (!bot) return null;
+    const hex = String(newColor || '').trim();
+    if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return null;
+    bot.color = hex;
+    colorOverrides[id] = hex;
+    saveColorOverrides();
+    if (!bot.builtin) saveCustomBots();
+    return bot;
   }
 
   function addCustomBot(meta, rawCode) {
@@ -188,8 +221,10 @@
     const bot = registry.get(id);
     if (!bot || bot.builtin) return false;
     registry.delete(id);
+    delete colorOverrides[id];
     const idx = order.indexOf(id);
     if (idx !== -1) order.splice(idx, 1);
+    saveColorOverrides();
     saveCustomBots();
     return true;
   }
@@ -347,6 +382,7 @@
     PALETTE,
     register,
     registerPackedBot,
+    updateBotColor,
     exportBuiltinPackJS,
     addCustomBot,
     removeCustomBot,

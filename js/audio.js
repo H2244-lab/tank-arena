@@ -153,6 +153,24 @@
     noise.start(now);
   }
 
+  function playStuckWarning() {
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime;
+    [520, 420].forEach((freq, i) => {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.09);
+      gain.gain.setValueAtTime(0.06, now + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.08);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(now + i * 0.09);
+      osc.stop(now + i * 0.09 + 0.085);
+    });
+  }
+
   function playRoundWin() {
     const c = ensureContext();
     if (!c) return;
@@ -194,6 +212,8 @@
         playMineDrop();
       } else if (ev.type === 'kill' || ev.type === 'frag_burst' || ev.type === 'mine_blast') {
         playExplosion();
+      } else if (ev.type === 'stuck') {
+        playStuckWarning();
       } else if (ev.type === 'match_end') {
         playRoundWin();
       }

@@ -155,7 +155,8 @@
       startMs: 0
     },
 
-    selectedNewBotColor: Bots.PALETTE[Bots.getAll().length % Bots.PALETTE.length]
+    selectedNewBotColor: Bots.PALETTE[Bots.getAll().length % Bots.PALETTE.length],
+    editingColorBotId: null
   };
 
   // ==================== DOM REFERENCES ====================
@@ -181,11 +182,12 @@
   const toastEl = $('toast');
 
   let toastTimer = null;
-  function showToast(msg) {
+  function showToast(msg, variant) {
     toastEl.textContent = msg;
+    toastEl.classList.toggle('toast-warn', variant === 'warn');
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), variant === 'warn' ? 3200 : 2400);
   }
 
   function formatTime(sec) {
@@ -472,11 +474,14 @@
       const weaponTag = wDef
         ? `<span class="tank-weapon-pill" style="background:${wDef.color}">${wDef.label}${t.weapon.charges > 1 ? '×' + t.weapon.charges : ''}</span>`
         : '';
+      const stuckTag = t.alive && t.isStuck
+        ? `<span class="tank-stuck-pill" title="已卡死 ${t.stuckTime.toFixed(1)} 秒">⚠ 卡死</span>`
+        : '';
       const errTag = t.errorCount > 0 ? `<span class="tank-row-tag" style="background:#fee2e2;color:#b91c1c;" title="${escapeHtml(t.lastError)}">ERR</span>` : '';
       return `
         <div class="tank-row ${t.alive ? '' : 'is-out'}">
           <div class="tank-row-icon">${Renderer.makeTankSVG(t.color, 26)}</div>
-          <div class="tank-row-name" style="color:${t.color}">${escapeHtml(t.name)}${humanTag}${weaponTag}${errTag}</div>
+          <div class="tank-row-name" style="color:${t.color}"><span class="tank-row-name-text">${escapeHtml(t.name)}</span>${humanTag}${weaponTag}${stuckTag}${errTag}</div>
           <div class="tank-row-kills">${killBadge}</div>
           <div class="tank-row-state ${t.alive ? 'alive' : 'out'}">${t.alive ? 'ALIVE' : 'OUT'}</div>
         </div>
@@ -573,6 +578,14 @@
     while (accumulator >= fixedDt && steps < maxStepsPerFrame && !state.match.finished) {
       Engine.stepMatch(state.match, readHumanInput);
       AudioSFX.processMatchEvents(state.match.events, effectiveSpeed);
+      if (effectiveSpeed <= 4 && state.match.events.length > 0) {
+        for (let i = 0; i < state.match.events.length; i++) {
+          const ev = state.match.events[i];
+          if (ev.type === 'stuck') {
+            showToast(`⚠ 警告：「${ev.name}」卡死在原地超过 ${Engine.CONSTANTS.stuckThreshold} 秒！`, 'warn');
+          }
+        }
+      }
       accumulator -= fixedDt;
       steps++;
     }
@@ -596,8 +609,8 @@
       state.roundBannerTimer = effectiveSpeed >= 4 ? 0.45 : 1.5;
     }
 
-    // Update lightweight sidebar only when status/kills/weapon change
-    const hash = state.match.tanks.map((t) => `${t.alive ? 1 : 0}:${t.kills}:${t.errorCount}:${t.weapon ? t.weapon.type + t.weapon.charges : ''}`).join('|');
+    // Update lightweight sidebar only when status/kills/weapon/stuck change
+    const hash = state.match.tanks.map((t) => `${t.alive ? 1 : 0}:${t.kills}:${t.errorCount}:${t.isStuck ? 1 : 0}:${t.weapon ? t.weapon.type + t.weapon.charges : ''}`).join('|');
     if (hash !== lastTankStateHash) {
       lastTankStateHash = hash;
       renderSidebarTanks();
@@ -708,6 +721,33 @@
   });
 
   // ==================== BOT MANAGER MODAL ====================
+  function applyLiveBotColor(id, newColor) {
+    const updated = Bots.updateBotColor(id, newColor);
+    if (!updated) return;
+    if (state.match) {
+      state.match.tanks.forEach((t) => {
+        if (t.id === id) t.color = updated.color;
+      });
+    }
+    if (state.stats.entries[id]) {
+      state.stats.entries[id].color = updated.color;
+    }
+    state.history.forEach((h) => {
+      if (h.winnerId === id) h.winnerColor = updated.color;
+      if (Array.isArray(h.participants)) {
+        h.participants.forEach((p) => {
+          if (p.id === id) p.color = updated.color;
+        });
+      }
+    });
+    renderBotLibrary();
+    renderAllUI();
+    if (state.match) {
+      Renderer.renderMatch(canvas, state.match, { showDebug: state.showDebug });
+    }
+    showToast(`已将「${updated.name}」颜色改为 ${updated.color}`);
+  }
+
   function renderBotLibrary() {
     const allBots = Bots.getAll();
     const listEl = $('botLibraryList');
@@ -720,22 +760,55 @@
       `;
       return;
     }
-    listEl.innerHTML = allBots.map((b) => `
+    listEl.innerHTML = allBots.map((b) => {
+      const isEditing = state.editingColorBotId === b.id;
+      return `
       <div class="bot-item">
         <div class="bot-item-top">
           <div class="bot-item-title">
-            <span class="color-dot" style="background:${b.color}"></span>
+            <span class="color-dot" style="background:${b.color};cursor:pointer;" data-toggle-color="${b.id}" title="点击换色"></span>
             <span>${escapeHtml(b.name)}</span>
             <span class="bot-badge ${b.builtin ? '' : 'custom'}">${b.builtin ? '内置' : '自定义'}</span>
           </div>
           <div style="display:flex;gap:4px;">
+            <button class="btn btn-sm ${isEditing ? 'active-toggle' : ''}" data-toggle-color="${b.id}">换色</button>
             ${!b.builtin ? `<button class="btn btn-sm" data-export-bot="${b.id}">导出</button>` : ''}
             ${!b.builtin ? `<button class="btn btn-sm btn-danger" data-delete-bot="${b.id}">删除</button>` : ''}
           </div>
         </div>
         <div class="bot-item-desc">${escapeHtml(b.description || b.author)}</div>
+        ${isEditing ? `
+          <div class="bot-color-editor">
+            ${Bots.PALETTE.map((hex) => `
+              <button type="button" class="swatch-btn ${hex.toLowerCase() === b.color.toLowerCase() ? 'selected' : ''}"
+                style="background:${hex}" data-pick-bot-id="${b.id}" data-pick-color="${hex}" aria-label="${hex}"></button>
+            `).join('')}
+            <input type="color" class="bot-color-custom" value="${b.color}" data-custom-color-bot="${b.id}" title="自定义颜色" />
+          </div>
+        ` : ''}
       </div>
-    `).join('');
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('[data-toggle-color]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const id = el.dataset.toggleColor;
+        state.editingColorBotId = state.editingColorBotId === id ? null : id;
+        renderBotLibrary();
+      });
+    });
+
+    listEl.querySelectorAll('[data-pick-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyLiveBotColor(btn.dataset.pickBotId, btn.dataset.pickColor);
+      });
+    });
+
+    listEl.querySelectorAll('[data-custom-color-bot]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        applyLiveBotColor(inp.dataset.customColorBot, inp.value);
+      });
+    });
 
     listEl.querySelectorAll('[data-delete-bot]').forEach((btn) => {
       btn.addEventListener('click', () => {

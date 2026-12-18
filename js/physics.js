@@ -60,7 +60,10 @@
     mineArmTime: 1.2,
     mineLifetime: 26.0,
     mineTriggerRadius: 24,
-    mineBlastRadius: 32
+    mineBlastRadius: 32,
+    // Stuck-in-place detection constants
+    stuckRadius: 16,
+    stuckThreshold: 4.5
   });
 
   function clamp(v, lo, hi) {
@@ -297,6 +300,11 @@
         errorCount: 0,
         totalThinkMs: 0,
         thinkTicks: 0,
+        stuckAnchorX: sp.x,
+        stuckAnchorY: sp.y,
+        stuckTime: 0,
+        isStuck: false,
+        stuckCount: 0,
         lastAction: { throttle: 0, turn: 0, shoot: false }
       };
     });
@@ -488,6 +496,8 @@
     victim.alive = false;
     victim.deathTick = match.tick;
     victim.weapon = null;
+    victim.isStuck = false;
+    victim.stuckTime = 0;
     const killer = match.tanks.find((t) => t.id === killerId);
     if (killer) {
       if (killer.id === victim.id) killer.suicides++;
@@ -903,6 +913,31 @@
 
       tank.vx = (tank.x - prevX) / dt;
       tank.vy = (tank.y - prevY) / dt;
+
+      // Stuck-in-place detection for AI tanks
+      if (!tank.isHuman) {
+        const disp = Math.hypot(tank.x - tank.stuckAnchorX, tank.y - tank.stuckAnchorY);
+        if (disp > CONSTANTS.stuckRadius) {
+          tank.stuckAnchorX = tank.x;
+          tank.stuckAnchorY = tank.y;
+          tank.stuckTime = 0;
+          tank.isStuck = false;
+        } else {
+          tank.stuckTime += dt;
+          if (!tank.isStuck && tank.stuckTime >= CONSTANTS.stuckThreshold) {
+            tank.isStuck = true;
+            tank.stuckCount++;
+            match.events.push({
+              type: 'stuck',
+              tankId: tank.id,
+              name: tank.name,
+              color: tank.color,
+              x: tank.x,
+              y: tank.y
+            });
+          }
+        }
+      }
     }
 
     // 3. Tank-vs-tank separation
