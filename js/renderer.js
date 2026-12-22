@@ -143,25 +143,41 @@
   function drawBullet(ctx, b, timeElapsed) {
     if (b.kind === 'homing') {
       const ang = Math.atan2(b.vy, b.vx);
+      const locked = !!b.homingLocked;
+      const accent = (locked && b.homingTargetColor) ? b.homingTargetColor : '#64748B';
+      const flamePulse = 1 + Math.sin(timeElapsed * 42 + b.id) * 0.22;
       ctx.save();
       ctx.translate(b.x, b.y);
       ctx.rotate(ang);
-      // Missile body
+      // Thruster flame behind tail (white when un-locked, target-colored when locked!)
       ctx.beginPath();
-      ctx.moveTo(8, 0);
+      ctx.moveTo(-4, -2.5);
+      ctx.lineTo(-9.5 * flamePulse, 0);
+      ctx.lineTo(-4, 2.5);
+      ctx.closePath();
+      ctx.fillStyle = locked ? accent : '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = 1.1;
+      ctx.strokeStyle = locked ? darkenHex(accent, 0.25) : '#94A3B8';
+      ctx.stroke();
+
+      // Missile fuselage
+      ctx.beginPath();
+      ctx.moveTo(8.2, 0);
       ctx.lineTo(-5, -4.2);
       ctx.lineTo(-3, 0);
       ctx.lineTo(-5, 4.2);
       ctx.closePath();
-      ctx.fillStyle = '#0284C7';
+      ctx.fillStyle = '#1E293B';
       ctx.fill();
       ctx.lineWidth = 1.2;
-      ctx.strokeStyle = '#0C4A6E';
+      ctx.strokeStyle = locked ? accent : '#475569';
       ctx.stroke();
-      // Hot nose cone
+
+      // Seeker nose cone (neutral silver-gray before lock, target's exact color when locked!)
       ctx.beginPath();
-      ctx.arc(5, 0, 2, 0, Math.PI * 2);
-      ctx.fillStyle = '#EF4444';
+      ctx.arc(4.8, 0, 2.3, 0, Math.PI * 2);
+      ctx.fillStyle = locked ? accent : '#E2E8F0';
       ctx.fill();
       ctx.restore();
       return;
@@ -357,14 +373,15 @@
     }
 
     // Draw live Laser Sight preview for any alive tank holding Laser!
+    const C = global.TankArenaEngine.CONSTANTS;
     for (let i = 0; i < match.tanks.length; i++) {
       const t = match.tanks[i];
       if (!t.alive || !t.weapon || t.weapon.type !== 'laser') continue;
-      const sx = t.x + Math.cos(t.angle) * global.TankArenaEngine.CONSTANTS.barrelLength;
-      const sy = t.y + Math.sin(t.angle) * global.TankArenaEngine.CONSTANTS.barrelLength;
-      const segs = global.TankArenaEngine.traceLaserPath(walls, sx, sy, t.angle, 3, 720);
+      const sx = t.x + Math.cos(t.angle) * C.barrelLength;
+      const sy = t.y + Math.sin(t.angle) * C.barrelLength;
+      const segs = global.TankArenaEngine.traceLaserPath(walls, sx, sy, t.angle, C.laserMaxBounces, C.laserMaxDist);
       ctx.save();
-      ctx.strokeStyle = 'rgba(225, 29, 72, 0.36)';
+      ctx.strokeStyle = 'rgba(225, 29, 72, 0.34)';
       ctx.lineWidth = 1.6;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
@@ -375,6 +392,39 @@
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
+    }
+
+    // Draw locked charging Laser telegraph beams (gives targets a brief dodge window!)
+    if (match.pendingLasers && match.pendingLasers.length > 0) {
+      for (let i = 0; i < match.pendingLasers.length; i++) {
+        const pl = match.pendingLasers[i];
+        const prog = 1 - Math.max(0, pl.timer / pl.maxTimer);
+        const blink = 0.55 + 0.45 * Math.sin(match.timeElapsed * 58);
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        for (let s = 0; s < pl.segments.length; s++) {
+          ctx.moveTo(pl.segments[s].x1, pl.segments[s].y1);
+          ctx.lineTo(pl.segments[s].x2, pl.segments[s].y2);
+        }
+        // Soft outer danger corridor
+        ctx.strokeStyle = `rgba(225, 29, 72, ${(0.18 + prog * 0.25) * blink})`;
+        ctx.lineWidth = 5.5 - prog * 1.5;
+        ctx.stroke();
+        // Sharp inner lock-on warning beam
+        ctx.strokeStyle = `rgba(225, 29, 72, ${0.55 + prog * 0.4})`;
+        ctx.lineWidth = 1.4 + prog * 1.2;
+        ctx.setLineDash([7, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // Charging core flare at barrel origin
+        ctx.beginPath();
+        ctx.arc(pl.x, pl.y, 3 + prog * 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(251, 113, 133, ${0.6 + prog * 0.4})`;
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     // Optional debug overlay
@@ -436,6 +486,38 @@
         ctx.globalAlpha = alpha;
         ctx.fillRect(ef.x - ef.size / 2, ef.y - ef.size / 2, ef.size, ef.size);
         ctx.globalAlpha = 1;
+      } else if (ef.type === 'homing_smoke') {
+        const rad = 2.6 + ef.maxRadius * p;
+        ctx.save();
+        if (!ef.locked) {
+          // Classic Tank Trouble WHITE un-locked exhaust (crisp white puff with soft gray edge so it pops on white floor)
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad + 1.1, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(203, 213, 225, ${alpha * 0.45})`;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.96})`;
+          ctx.fill();
+          ctx.lineWidth = 1.3;
+          ctx.strokeStyle = `rgba(100, 116, 139, ${alpha * 0.58})`;
+          ctx.stroke();
+        } else {
+          // Target-locked colored exhaust matching the hunted tank's color!
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad, 0, Math.PI * 2);
+          ctx.fillStyle = ef.color;
+          ctx.globalAlpha = alpha * 0.72;
+          ctx.fill();
+
+          ctx.beginPath();
+          ctx.arc(ef.x, ef.y, rad * 0.48, 0, Math.PI * 2);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.globalAlpha = alpha * 0.32;
+          ctx.fill();
+        }
+        ctx.restore();
       } else if (ef.type === 'muzzle' || ef.type === 'bounce') {
         ctx.beginPath();
         ctx.arc(ef.x, ef.y, 1.5 + ef.maxRadius * p, 0, Math.PI * 2);

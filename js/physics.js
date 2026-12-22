@@ -47,16 +47,18 @@
     pickupRadius: 13.5,
     powerupFirstDelay: 3.5,
     powerupInterval: 6.2,
-    laserMaxBounces: 4,
-    laserMaxDist: 1050,
+    laserMaxBounces: 2,
+    laserMaxDist: 400,
+    laserChargeTime: 0.38,
     gatlingCooldown: 0.065,
     gatlingSpeed: 290,
     fragSpeed: 205,
     fragFuseTime: 1.35,
     fragShrapnelCount: 12,
-    homingSpeed: 192,
-    homingArmTime: 0.55,
-    homingLifetime: 8.0,
+    homingSpeed: 132,
+    homingArmTime: 1.15,
+    homingTurnRate: 3.1,
+    homingLifetime: 4.5,
     mineArmTime: 1.2,
     mineLifetime: 26.0,
     mineTriggerRadius: 24,
@@ -321,6 +323,7 @@
       bullets: [],
       powerups: [],
       mines: [],
+      pendingLasers: [],
       effects: [],
       nextBulletId: 1,
       nextEntityId: 1,
@@ -396,7 +399,9 @@
       maxAge: b.maxAge,
       timeLeft: Math.max(0, b.maxAge - b.age),
       bounces: b.bounces,
-      canHitOwner: b.canHitOwner
+      canHitOwner: b.canHitOwner,
+      locked: !!b.homingLocked,
+      targetId: b.homingTargetId || null
     }));
 
     const powerups = match.powerups.map((p) => ({
@@ -482,6 +487,18 @@
       });
     } else if (type === 'pickup') {
       match.effects.push({ type: 'ring', x, y, color, age: 0, maxAge: 0.32, maxRadius: 24 });
+    } else if (type === 'lock_ring') {
+      match.effects.push({ type: 'ring', x, y, color: color || '#0284C7', age: 0, maxAge: 0.28, maxRadius: 18 });
+    } else if (type === 'homing_smoke') {
+      match.effects.push({
+        type: 'homing_smoke',
+        x, y,
+        color: color || '#FFFFFF',
+        locked: !!(extra && extra.locked),
+        age: 0,
+        maxAge: (extra && extra.maxAge) || 0.42,
+        maxRadius: (extra && extra.radius) || 5.5
+      });
     } else if (type === 'smoke') {
       match.effects.push({ type: 'bounce', x, y, color: color || '#94A3B8', age: 0, maxAge: 0.22, maxRadius: 5.5 });
     } else if (type === 'muzzle') {
@@ -593,6 +610,47 @@
     return bullet;
   }
 
+  function resolveLaserBeam(match, pl) {
+    const owner = match.tanks.find((t) => t.id === pl.ownerId);
+    // Cancel pending laser if the shooter was destroyed while charging
+    if (!owner || !owner.alive) return;
+
+    const segments = pl.segments;
+    const killedIds = new Set();
+    for (let s = 0; s < segments.length; s++) {
+      const sg = segments[s];
+      for (let i = 0; i < match.tanks.length; i++) {
+        const t = match.tanks[i];
+        if (!t.alive || killedIds.has(t.id)) continue;
+        if (t.id === pl.ownerId && sg.bounce === 0 && !pl.reflectedAtMuzzle) continue;
+        const dSq = distSqPointToSegment(t.x, t.y, sg.x1, sg.y1, sg.x2, sg.y2);
+        if (dSq <= (t.radius + 2.0) * (t.radius + 2.0)) {
+          killedIds.add(t.id);
+          killTank(match, t, pl.ownerId);
+        }
+      }
+    }
+    // Also detonate mines hit by laser
+    const remainingMines = [];
+    for (let m = 0; m < match.mines.length; m++) {
+      const mn = match.mines[m];
+      let hitMine = false;
+      for (let s = 0; s < segments.length; s++) {
+        const sg = segments[s];
+        if (distSqPointToSegment(mn.x, mn.y, sg.x1, sg.y1, sg.x2, sg.y2) <= (mn.radius + 3) * (mn.radius + 3)) {
+          hitMine = true;
+          break;
+        }
+      }
+      if (hitMine) detonateMine(match, mn);
+      else remainingMines.push(mn);
+    }
+    match.mines = remainingMines;
+
+    spawnEffect(match, 'laser', pl.x, pl.y, '#E11D48', { segments });
+    match.events.push({ type: 'laser', tankId: pl.ownerId, x: pl.x, y: pl.y });
+  }
+
   function fireWeapon(match, tank) {
     if (!tank.alive || tank.cooldown > 0) return false;
 
@@ -619,41 +677,18 @@
         }
 
         const segments = traceLaserPath(match.maze.walls, sx, sy, startAng, CONSTANTS.laserMaxBounces, CONSTANTS.laserMaxDist);
-        const killedIds = new Set();
-        for (let s = 0; s < segments.length; s++) {
-          const sg = segments[s];
-          for (let i = 0; i < match.tanks.length; i++) {
-            const t = match.tanks[i];
-            if (!t.alive || killedIds.has(t.id)) continue;
-            if (t.id === tank.id && sg.bounce === 0 && !reflectedAtMuzzle) continue;
-            const dSq = distSqPointToSegment(t.x, t.y, sg.x1, sg.y1, sg.x2, sg.y2);
-            if (dSq <= (t.radius + 2.5) * (t.radius + 2.5)) {
-              killedIds.add(t.id);
-              killTank(match, t, tank.id);
-            }
-          }
-        }
-        // Also detonate mines hit by laser
-        const remainingMines = [];
-        for (let m = 0; m < match.mines.length; m++) {
-          const mn = match.mines[m];
-          let hitMine = false;
-          for (let s = 0; s < segments.length; s++) {
-            const sg = segments[s];
-            if (distSqPointToSegment(mn.x, mn.y, sg.x1, sg.y1, sg.x2, sg.y2) <= (mn.radius + 3) * (mn.radius + 3)) {
-              hitMine = true;
-              break;
-            }
-          }
-          if (hitMine) detonateMine(match, mn);
-          else remainingMines.push(mn);
-        }
-        match.mines = remainingMines;
-
-        spawnEffect(match, 'laser', sx, sy, '#E11D48', { segments });
-        match.events.push({ type: 'laser', tankId: tank.id, x: sx, y: sy });
+        match.pendingLasers.push({
+          ownerId: tank.id,
+          x: sx,
+          y: sy,
+          segments,
+          reflectedAtMuzzle,
+          timer: CONSTANTS.laserChargeTime,
+          maxTimer: CONSTANTS.laserChargeTime
+        });
+        match.events.push({ type: 'laser_charge', tankId: tank.id, x: sx, y: sy });
         tank.weapon = null;
-        tank.cooldown = 0.35;
+        tank.cooldown = 0.45;
         tank.shotsFired++;
         return true;
       }
@@ -691,11 +726,14 @@
           match, tank, tank.angle,
           CONSTANTS.homingSpeed, 4.4, CONSTANTS.homingLifetime, 'homing'
         );
+        b.homingLocked = false;
+        b.homingTargetId = null;
+        b.homingTargetColor = null;
         tank.weapon = null;
         tank.cooldown = 0.4;
         tank.shotsFired++;
         match.events.push({ type: 'missile', tankId: tank.id, x: b.x, y: b.y });
-        spawnEffect(match, 'muzzle', b.x, b.y, '#0284C7');
+        spawnEffect(match, 'muzzle', b.x, b.y, '#94A3B8');
         return true;
       }
 
@@ -777,35 +815,84 @@
   }
 
   function updateHomingSteering(match, b, dt) {
-    if (b.age < CONSTANTS.homingArmTime) return;
+    const curAngle = Math.atan2(b.vy, b.vx);
+    const tailX = b.x - Math.cos(curAngle) * 6;
+    const tailY = b.y - Math.sin(curAngle) * 6;
+
+    // Phase 1: Initial straight flight with crisp WHITE exhaust before lock-on
+    if (b.age < CONSTANTS.homingArmTime) {
+      b.homingLocked = false;
+      b.homingTargetId = null;
+      b.homingTargetColor = null;
+      if (!match.headless && match.tick % 2 === 0) {
+        spawnEffect(match, 'homing_smoke', tailX, tailY, '#FFFFFF', {
+          locked: false,
+          radius: 4.8,
+          maxAge: 0.38
+        });
+      }
+      return;
+    }
+
+    // Phase 2: Armed — locks onto the nearest alive tank (including shooter!) and exhaust turns target's color
     b.canHitOwner = true;
 
     const cs = match.maze.cellSize;
     const br = clamp(Math.floor(b.y / cs), 0, match.maze.rows - 1);
     const bc = clamp(Math.floor(b.x / cs), 0, match.maze.cols - 1);
 
-    // Find nearest alive tank by maze BFS distance
     let bestTarget = null;
     let bestNext = null;
-    let bestScore = Infinity;
 
-    for (let i = 0; i < match.tanks.length; i++) {
-      const t = match.tanks[i];
-      if (!t.alive) continue;
-      // Slight grace for owner until 1.2s so missile doesn't immediately U-turn on launch
-      if (t.id === b.ownerId && b.age < 1.25) continue;
-      const tr = clamp(Math.floor(t.y / cs), 0, match.maze.rows - 1);
-      const tc = clamp(Math.floor(t.x / cs), 0, match.maze.cols - 1);
-      const step = bfsMazeNextCell(match.maze, br, bc, tr, tc);
-      const score = step.steps * cs + Math.hypot(t.x - b.x, t.y - b.y) * 0.25;
-      if (score < bestScore) {
-        bestScore = score;
-        bestTarget = t;
-        bestNext = step;
+    // Keep tracking currently locked target as long as it remains alive
+    if (b.homingTargetId) {
+      const existing = match.tanks.find((t) => t.id === b.homingTargetId && t.alive);
+      if (existing) {
+        bestTarget = existing;
+        const tr = clamp(Math.floor(existing.y / cs), 0, match.maze.rows - 1);
+        const tc = clamp(Math.floor(existing.x / cs), 0, match.maze.cols - 1);
+        bestNext = bfsMazeNextCell(match.maze, br, bc, tr, tc);
       }
     }
 
-    if (!bestTarget) return;
+    // Otherwise acquire the nearest alive unit by maze BFS distance (any alive tank, including owner)
+    if (!bestTarget) {
+      let bestScore = Infinity;
+      for (let i = 0; i < match.tanks.length; i++) {
+        const t = match.tanks[i];
+        if (!t.alive) continue;
+        const tr = clamp(Math.floor(t.y / cs), 0, match.maze.rows - 1);
+        const tc = clamp(Math.floor(t.x / cs), 0, match.maze.cols - 1);
+        const step = bfsMazeNextCell(match.maze, br, bc, tr, tc);
+        const score = step.steps * cs + Math.hypot(t.x - b.x, t.y - b.y) * 0.25;
+        if (score < bestScore) {
+          bestScore = score;
+          bestTarget = t;
+          bestNext = step;
+        }
+      }
+    }
+
+    if (!bestTarget) {
+      if (!match.headless && match.tick % 2 === 0) {
+        spawnEffect(match, 'homing_smoke', tailX, tailY, '#FFFFFF', {
+          locked: false,
+          radius: 4.8,
+          maxAge: 0.38
+        });
+      }
+      return;
+    }
+
+    const newlyLocked = !b.homingLocked || b.homingTargetId !== bestTarget.id;
+    b.homingLocked = true;
+    b.homingTargetId = bestTarget.id;
+    b.homingTargetColor = bestTarget.color;
+
+    if (newlyLocked) {
+      match.events.push({ type: 'missile_lock', x: b.x, y: b.y, targetId: bestTarget.id });
+      spawnEffect(match, 'lock_ring', b.x, b.y, bestTarget.color);
+    }
 
     // Aim directly at tank if in same cell or clear LOS; else aim at next BFS cell center
     let aimX = bestTarget.x;
@@ -820,15 +907,18 @@
     }
 
     const desiredAngle = Math.atan2(aimY - b.y, aimX - b.x);
-    const curAngle = Math.atan2(b.vy, b.vx);
     const diff = normalizeAngle(desiredAngle - curAngle);
-    const maxTurn = 6.2 * dt; // agile homing turn rate
+    const maxTurn = CONSTANTS.homingTurnRate * dt;
     const nextAngle = curAngle + clamp(diff, -maxTurn, maxTurn);
     b.vx = Math.cos(nextAngle) * CONSTANTS.homingSpeed;
     b.vy = Math.sin(nextAngle) * CONSTANTS.homingSpeed;
 
-    if (!match.headless && match.tick % 3 === 0) {
-      spawnEffect(match, 'smoke', b.x, b.y, '#7DD3FC');
+    if (!match.headless && match.tick % 2 === 0) {
+      spawnEffect(match, 'homing_smoke', tailX, tailY, bestTarget.color, {
+        locked: true,
+        radius: 5.4,
+        maxAge: 0.44
+      });
     }
   }
 
@@ -1000,6 +1090,23 @@
       }
     }
 
+    // 4.2 Update charging pending lasers
+    if (match.pendingLasers.length > 0) {
+      const stillCharging = [];
+      for (let i = 0; i < match.pendingLasers.length; i++) {
+        const pl = match.pendingLasers[i];
+        const owner = match.tanks.find((t) => t.id === pl.ownerId);
+        if (!owner || !owner.alive) continue;
+        pl.timer -= dt;
+        if (pl.timer <= 0) {
+          resolveLaserBeam(match, pl);
+        } else {
+          stillCharging.push(pl);
+        }
+      }
+      match.pendingLasers = stillCharging;
+    }
+
     // 4.5 Update Proximity Mines
     if (match.mines.length > 0) {
       const activeMines = [];
@@ -1039,6 +1146,13 @@
       b.age += dt;
       if (b.age >= b.maxAge) {
         if (b.kind === 'frag') fragBurstQueue.push(b);
+        else if (b.kind === 'homing') {
+          spawnEffect(match, 'homing_smoke', b.x, b.y, b.homingTargetColor || '#FFFFFF', {
+            locked: !!b.homingLocked,
+            radius: 9,
+            maxAge: 0.3
+          });
+        }
         continue;
       }
       if (b.age >= CONSTANTS.selfHitGrace) b.canHitOwner = true;
@@ -1156,6 +1270,34 @@
       detonateFragShell(match, fragBurstQueue[i]);
     }
 
+    // 5.5 Bullet-vs-Homing-Missile interception (allows shooting down incoming missiles!)
+    if (match.bullets.length > 1) {
+      const deadIds = new Set();
+      for (let i = 0; i < match.bullets.length; i++) {
+        const m = match.bullets[i];
+        if (m.kind !== 'homing' || m.age < 0.12 || deadIds.has(m.id)) continue;
+        for (let j = 0; j < match.bullets.length; j++) {
+          if (i === j) continue;
+          const o = match.bullets[j];
+          if (deadIds.has(o.id)) continue;
+          if (o.ownerId === m.ownerId && m.age < 0.35) continue;
+          const rSum = m.radius + o.radius + 2.0;
+          const dx = m.x - o.x;
+          const dy = m.y - o.y;
+          if (dx * dx + dy * dy <= rSum * rSum) {
+            deadIds.add(m.id);
+            deadIds.add(o.id);
+            spawnEffect(match, 'explosion', m.x, m.y, m.homingTargetColor || '#94A3B8', { radius: 18, sparks: 8 });
+            match.events.push({ type: 'bounce', x: m.x, y: m.y });
+            break;
+          }
+        }
+      }
+      if (deadIds.size > 0) {
+        match.bullets = match.bullets.filter((b) => !deadIds.has(b.id));
+      }
+    }
+
     // 6. Update visual effects
     if (!match.headless && match.effects.length > 0) {
       const nextEffects = [];
@@ -1185,7 +1327,7 @@
         const finishNow =
           match.graceTimer <= 0 ||
           (aliveTanks.length === 0 && match.graceTimer <= CONSTANTS.graceDuration - 0.8) ||
-          (aliveTanks.length === 1 && match.bullets.length === 0 && match.graceTimer <= CONSTANTS.graceDuration - 0.6);
+          (aliveTanks.length === 1 && match.bullets.length === 0 && match.pendingLasers.length === 0 && match.graceTimer <= CONSTANTS.graceDuration - 0.6);
         if (finishNow) {
           match.finished = true;
           if (aliveTanks.length === 1) {

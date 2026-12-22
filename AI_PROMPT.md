@@ -24,10 +24,10 @@
 - **胜负判定**：单局限时 120 秒，最后存活者获胜；最后 1 辆车存活后有 2.0 秒结算缓冲期（期间若被流弹同归于尽则判平局）。
 - **经典道具系统（当 `state.powerupsEnabled === true` 时启用）**：
   - 地图会定时随机刷出经典道具箱，**当前未持有特殊武器（`me.weapon === null`）的坦克**撞上即可拾取：
-    1. `laser`（激光，1 发）：瞬发多跳（最多 4 次墙壁反弹、最长 1050px）致命激光束，无视弹道飞行时间，**反弹回来也会秒杀自己**。
+    1. `laser`（激光，1 发）：中近程多跳激光（最多 2 次墙壁反弹、最长 400px），扣动扳机后会锁定弹道蓄力预警 `0.38s` 再激发致命光束（敌人可借预警窗口闪避，**反弹回来也会秒杀自己**）。
     2. `gatling`（机枪，10 发）：高射速（`0.065s` 冷却）高速（`290 px/s`）小口径连射，不占用 5 发普通弹药上限。
     3. `frag`（破片弹，1 发）：速度 `205 px/s`，飞行 `1.35s` 或第 2 次撞墙时炸裂成 12 枚四散反弹的破片。
-    4. `homing`（追踪导弹，1 发）：速度 `192 px/s`，发射 `0.55s` 后自动沿迷宫最短路（BFS）拐弯追杀最近存活坦克（包括发射者自己在 `1.25s` 后也可能被反追！）。
+    4. `homing`（追踪导弹，1 发）：速度 `132 px/s`（略慢于满速坦克，可甩尾脱身）、总存活 `4.5s`；射出前 `1.15s` 直线飞行并喷射**白色尾气**，随后自动锁定迷宫最短路（BFS）**最近存活坦克（含发射者自己！）**，尾气变为被追踪目标的颜色并以 `3.1 rad/s` 转向追击，直至命中、被子弹击落或燃料耗尽。
     5. `mine`（隐形地雷，2 枚）：在车身后方埋雷，`1.2s` 后启动进入隐形状态；任何坦克进入 `24px` 触发半径即引爆（杀伤半径 `32px`），子弹或激光也可提前引爆地雷。
 
 ## 二、接口规范（必须严格遵守）
@@ -44,7 +44,7 @@
   constants: {
     dt, tankRadius, barrelLength, tankSpeed, reverseSpeed, turnSpeed,
     bulletSpeed, bulletRadius, bulletLifetime, selfHitGrace, fireCooldown, maxAmmo,
-    pickupRadius, laserMaxBounces, laserMaxDist, mineTriggerRadius, mineBlastRadius
+    pickupRadius, laserMaxBounces, laserMaxDist, laserChargeTime, homingSpeed, homingArmTime, homingTurnRate, homingLifetime, mineTriggerRadius, mineBlastRadius
   },
   arena: {
     width: number,       // 地图总宽 (px)
@@ -69,7 +69,7 @@
     { id, name, x, y, vx, vy, angle, radius, alive, cooldown, activeBullets, weapon }
   ],
   bullets: [
-    { id, ownerId, kind: 'normal'|'gatling'|'frag'|'shrapnel'|'homing', x, y, vx, vy, radius, age, maxAge, timeLeft, bounces, canHitOwner }
+    { id, ownerId, kind: 'normal'|'gatling'|'frag'|'shrapnel'|'homing', x, y, vx, vy, radius, age, maxAge, timeLeft, bounces, canHitOwner, locked, targetId }
   ],
   powerups: [
     { id, type: 'laser'|'gatling'|'frag'|'homing'|'mine', x, y, radius }
