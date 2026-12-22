@@ -203,7 +203,12 @@
       cancel: false,
       done: 0,
       total: 0,
-      startMs: 0
+      startMs: 0,
+      workerCount: 1,
+      workers: [],
+      blobUrl: null,
+      fallbackTimer: null,
+      lastUiUpdateMs: 0
     },
 
     selectedNewBotColor: Bots.PALETTE[Bots.getAll().length % Bots.PALETTE.length],
@@ -704,7 +709,99 @@
     Renderer.renderMatch(canvas, state.match, { showDebug: state.showDebug });
   }
 
-  // ==================== HEADLESS FAST BATCH SIMULATOR ====================
+  // ==================== HEADLESS MULTI-CORE FAST BATCH SIMULATOR ====================
+  function getRecommendedWorkerCount(totalJobs) {
+    const cores = Math.max(1, Number(navigator.hardwareConcurrency) || 4);
+    const ideal = cores <= 2 ? 1 : Math.min(16, cores - 1);
+    return Math.max(1, Math.min(ideal, totalJobs || ideal));
+  }
+
+  function formatEtaSeconds(sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return '0s';
+    const s = Math.ceil(sec);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}分${r < 10 ? '0' : ''}${r}秒`;
+  }
+
+  function cleanupBatchWorkers() {
+    if (state.batch.fallbackTimer) {
+      clearTimeout(state.batch.fallbackTimer);
+      state.batch.fallbackTimer = null;
+    }
+    if (Array.isArray(state.batch.workers) && state.batch.workers.length > 0) {
+      state.batch.workers.forEach((w) => {
+        try { w.terminate(); } catch (_) {}
+      });
+      state.batch.workers = [];
+    }
+    if (state.batch.blobUrl) {
+      try { URL.revokeObjectURL(state.batch.blobUrl); } catch (_) {}
+      state.batch.blobUrl = null;
+    }
+  }
+
+  function buildBlobWorkerUrl() {
+    if (
+      typeof Blob === 'undefined' ||
+      typeof URL === 'undefined' ||
+      !global.__tankArenaInitPRNG ||
+      !global.__tankArenaInitMaze ||
+      !global.__tankArenaInitPhysics ||
+      !global.__tankArenaInitBotAPI ||
+      !global.__tankArenaBatchWorkerMain
+    ) {
+      return null;
+    }
+    const src = [
+      '(' + global.__tankArenaInitPRNG.toString() + ')(self);',
+      '(' + global.__tankArenaInitMaze.toString() + ')(self);',
+      '(' + global.__tankArenaInitPhysics.toString() + ')(self);',
+      '(' + global.__tankArenaInitBotAPI.toString() + ')(self);',
+      '(' + global.__tankArenaBatchWorkerMain.toString() + ')(self);'
+    ].join('\n');
+    return URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
+  }
+
+  function finishBatchRun(wasCanceled) {
+    if (!state.batch.running) return;
+    cleanupBatchWorkers();
+    const elapsed = ((performance.now() - state.batch.startMs) / 1000).toFixed(2);
+    const doneCount = state.batch.done;
+    const wCount = state.batch.workerCount || 1;
+    state.batch.running = false;
+    state.batch.cancel = false;
+    $('btnBatchStop').style.display = 'none';
+    $('btnBatch50').disabled = false;
+    $('btnBatch200').disabled = false;
+    const modeTag = wCount > 1 ? `${wCount} 线程并行` : '单线程';
+    $('batchStatusText').textContent = wasCanceled
+      ? `已中止 · 完成 ${doneCount} 局 (${elapsed}s)`
+      : `已完成 ${doneCount} 局（${modeTag}，耗时 ${elapsed}s）· 可点下方回放`;
+    renderAllUI();
+    startNewRound();
+    showToast(wasCanceled ? `批跑已停止 (${doneCount} 局)` : `已完成 ${doneCount} 局极速对战 (${modeTag} · ${elapsed}s)`);
+  }
+
+  function updateBatchProgressUI(force) {
+    const now = performance.now();
+    if (!force && now - state.batch.lastUiUpdateMs < 150) return;
+    state.batch.lastUiUpdateMs = now;
+    const done = state.batch.done;
+    const total = state.batch.total;
+    const pct = Math.round((done / Math.max(1, total)) * 100);
+    const elapsedSec = Math.max(0.05, (now - state.batch.startMs) / 1000);
+    const rate = done / elapsedSec;
+    const etaText = done > 0 ? ` · 剩余 ~${formatEtaSeconds((total - done) / rate)}` : ' · 计算中...';
+    const wCount = state.batch.workerCount || 1;
+    const prefix = wCount > 1 ? `⚡ ${wCount} 线程并行` : '单线程推演';
+    $('batchProgressFill').style.width = `${pct}%`;
+    $('batchStatusText').textContent = `${prefix}: ${done}/${total} 局 (${pct}%)${done > 0 ? ` · ${rate.toFixed(1)} 局/秒` : ''}${etaText}`;
+    renderScoreboard();
+    renderTopMeta();
+  }
+
   function runFastBatch(count) {
     if (state.mode !== 'ai-arena') {
       showToast('批跑模式仅在「观看 AI 对战」中可用');
@@ -721,12 +818,27 @@
     }
     participants.forEach((p) => ensureStatsEntry(p));
 
+    const seeds = new Array(count);
+    for (let i = 0; i < count; i++) {
+      seeds[i] = nextSeed();
+    }
+
+    const canUseWorkers =
+      typeof Worker !== 'undefined' &&
+      participants.every((p) => p.bot && typeof p.bot.code === 'string' && p.bot.code.trim().length > 0);
+    const targetWorkers = canUseWorkers ? getRecommendedWorkerCount(count) : 1;
+
     state.batch = {
       running: true,
       cancel: false,
       done: 0,
       total: count,
-      startMs: performance.now()
+      startMs: performance.now(),
+      workerCount: targetWorkers,
+      workers: [],
+      blobUrl: null,
+      fallbackTimer: null,
+      lastUiUpdateMs: 0
     };
 
     $('btnBatchStop').style.display = 'inline-flex';
@@ -734,55 +846,174 @@
     $('btnBatch200').disabled = true;
     $('batchProgressBar').classList.add('visible');
     $('batchProgressFill').style.width = '0%';
+    $('batchStatusText').textContent = targetWorkers > 1
+      ? `正在启动 ${targetWorkers} 核并行引擎...`
+      : '正在启动无头引擎...';
 
-    function stepBatchChunk() {
-      if (state.batch.cancel || state.batch.done >= state.batch.total) {
-        const elapsed = ((performance.now() - state.batch.startMs) / 1000).toFixed(2);
-        const doneCount = state.batch.done;
-        const wasCanceled = state.batch.cancel;
-        state.batch.running = false;
-        $('btnBatchStop').style.display = 'none';
-        $('btnBatch50').disabled = false;
-        $('btnBatch200').disabled = false;
-        $('batchStatusText').textContent = wasCanceled
-          ? `已中止 · 完成 ${doneCount} 局 (${elapsed}s)`
-          : `已完成 ${doneCount} 局无头批跑 (${elapsed}s) · 可点下方回放`;
-        renderAllUI();
-        startNewRound();
-        showToast(wasCanceled ? `批跑已停止 (${doneCount} 局)` : `已完成 ${doneCount} 局极速对战 (${elapsed}s)`);
-        return;
-      }
+    const mapPresetSnapshot = state.mapPreset;
+    const powerupsSnapshot = state.powerupsEnabled;
 
-      const chunkStart = performance.now();
-      while (state.batch.done < state.batch.total && performance.now() - chunkStart < 24) {
-        const seed = nextSeed();
-        const m = Engine.createMatch({
-          mapPreset: state.mapPreset,
-          seed,
-          participants,
-          powerupsEnabled: state.powerupsEnabled,
-          headless: true
-        });
-        // Run full match deterministically up to matchDuration + grace
-        let guard = 0;
-        while (!m.finished && guard < 8000) {
-          Engine.stepMatch(m);
-          guard++;
+    // Smooth tick-sliced single-thread fallback (never freezes UI or Stop button)
+    function runMainThreadFallback(remainingSeeds) {
+      cleanupBatchWorkers();
+      state.batch.workerCount = 1;
+      let jobIdx = 0;
+      let activeMatch = null;
+      let guard = 0;
+
+      function stepSlice() {
+        if (!state.batch.running || state.batch.cancel) {
+          finishBatchRun(true);
+          return;
         }
-        recordCompletedMatch(m, participants);
-        state.batch.done++;
+        const sliceStart = performance.now();
+        while (state.batch.done < state.batch.total && performance.now() - sliceStart < 18) {
+          if (!activeMatch) {
+            if (jobIdx >= remainingSeeds.length) break;
+            activeMatch = Engine.createMatch({
+              mapPreset: mapPresetSnapshot,
+              seed: remainingSeeds[jobIdx++],
+              participants,
+              powerupsEnabled: powerupsSnapshot,
+              headless: true
+            });
+            guard = 0;
+          }
+          while (!activeMatch.finished && guard < 8000 && performance.now() - sliceStart < 18) {
+            Engine.stepMatch(activeMatch);
+            guard++;
+          }
+          if (activeMatch.finished || guard >= 8000) {
+            recordCompletedMatch(activeMatch, participants);
+            state.batch.done++;
+            activeMatch = null;
+          }
+        }
+
+        if (state.batch.done >= state.batch.total) {
+          $('batchProgressFill').style.width = '100%';
+          finishBatchRun(false);
+          return;
+        }
+        updateBatchProgressUI(false);
+        state.batch.fallbackTimer = setTimeout(stepSlice, 0);
       }
 
-      const pct = Math.round((state.batch.done / state.batch.total) * 100);
-      $('batchProgressFill').style.width = `${pct}%`;
-      $('batchStatusText').textContent = `极速推演中: ${state.batch.done} / ${state.batch.total} 局 (${pct}%)`;
-      renderScoreboard();
-      renderTopMeta();
-
-      setTimeout(stepBatchChunk, 0);
+      updateBatchProgressUI(true);
+      stepSlice();
     }
 
-    stepBatchChunk();
+    if (!canUseWorkers || targetWorkers <= 1) {
+      runMainThreadFallback(seeds);
+      return;
+    }
+
+    // Spawn multi-core Web Worker Pool (native script on HTTP/HTTPS, inline Blob Worker on file://)
+    const isHttp = global.location && (global.location.protocol === 'http:' || global.location.protocol === 'https:');
+    let workerUrl = isHttp ? 'js/batch-worker.js' : null;
+    if (!workerUrl) {
+      workerUrl = buildBlobWorkerUrl();
+      state.batch.blobUrl = workerUrl;
+    }
+    if (!workerUrl) {
+      runMainThreadFallback(seeds);
+      return;
+    }
+
+    const serializedParticipants = participants.map((p) => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      maxHp: p.maxHp || 1,
+      noSelfDamage: !!p.noSelfDamage,
+      code: p.bot.code
+    }));
+
+    const completedJobs = new Set();
+    let nextJobIdx = 0;
+    let readyCount = 0;
+    let failed = false;
+
+    function dispatchNext(worker) {
+      if (!state.batch.running || state.batch.cancel || failed) return;
+      if (nextJobIdx >= seeds.length) return;
+      const idx = nextJobIdx++;
+      worker.postMessage({
+        type: 'run',
+        jobIndex: idx,
+        seed: seeds[idx]
+      });
+    }
+
+    function fallbackFromWorkerError(err) {
+      if (failed || !state.batch.running) return;
+      failed = true;
+      console.warn('Batch Web Worker unavailable, falling back to single thread:', err);
+      const remaining = seeds.filter((_, idx) => !completedJobs.has(idx));
+      runMainThreadFallback(remaining);
+    }
+
+    function spawnPool(url) {
+      const pool = [];
+      for (let w = 0; w < targetWorkers; w++) {
+        const worker = new Worker(url);
+        pool.push(worker);
+        worker.onmessage = function (e) {
+          if (!state.batch.running || state.batch.cancel || failed) return;
+          const msg = e.data;
+          if (!msg) return;
+          if (msg.type === 'ready') {
+            readyCount++;
+            if (readyCount === 1) updateBatchProgressUI(true);
+            dispatchNext(worker);
+          } else if (msg.type === 'init_error') {
+            fallbackFromWorkerError(msg.error);
+          } else if (msg.type === 'result') {
+            if (completedJobs.has(msg.jobIndex)) return;
+            completedJobs.add(msg.jobIndex);
+            recordCompletedMatch(msg.match, participants);
+            state.batch.done++;
+            if (state.batch.done >= state.batch.total) {
+              $('batchProgressFill').style.width = '100%';
+              finishBatchRun(false);
+            } else {
+              updateBatchProgressUI(false);
+              dispatchNext(worker);
+            }
+          }
+        };
+        worker.onerror = function (err) {
+          fallbackFromWorkerError(err && err.message ? err.message : 'Worker error');
+        };
+        worker.postMessage({
+          type: 'init',
+          workerId: w,
+          mapPreset: mapPresetSnapshot,
+          powerupsEnabled: powerupsSnapshot,
+          participants: serializedParticipants
+        });
+      }
+      state.batch.workers = pool;
+    }
+
+    try {
+      spawnPool(workerUrl);
+    } catch (err) {
+      cleanupBatchWorkers();
+      if (isHttp) {
+        const blobFallback = buildBlobWorkerUrl();
+        if (blobFallback) {
+          try {
+            state.batch.blobUrl = blobFallback;
+            spawnPool(blobFallback);
+            return;
+          } catch (_) {
+            cleanupBatchWorkers();
+          }
+        }
+      }
+      fallbackFromWorkerError(err);
+    }
   }
 
   // ==================== MODAL HELPERS ====================
@@ -1362,6 +1593,7 @@
   function switchMode(newMode) {
     if (state.batch.running) {
       state.batch.cancel = true;
+      finishBatchRun(true);
     }
     state.mode = newMode;
     state.replay.active = false;
@@ -1414,9 +1646,14 @@
   $('btnBatch200').addEventListener('click', () => runFastBatch(200));
   $('btnBatchStop').addEventListener('click', () => {
     state.batch.cancel = true;
+    finishBatchRun(true);
   });
 
   $('mapPresetSelect').addEventListener('change', (e) => {
+    if (state.batch.running) {
+      state.batch.cancel = true;
+      finishBatchRun(true);
+    }
     state.mapPreset = e.target.value;
     state.replay.active = false;
     startNewRound();
@@ -1452,6 +1689,10 @@
   $('btnEmptyCopyPrompt').addEventListener('click', () => $('btnOpenPrompt').click());
 
   // ==================== BOOT ====================
+  const initWorkers = getRecommendedWorkerCount(200);
+  if (initWorkers > 1) {
+    $('batchStatusText').textContent = `就绪 · 自动 ${initWorkers} 线程并行 · 极速统计胜率并支持回放`;
+  }
   resetStatsForParticipants(buildCurrentParticipants());
   startNewRound();
   requestAnimationFrame(tickLoop);

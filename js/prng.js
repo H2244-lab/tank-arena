@@ -2,7 +2,7 @@
  * Deterministic Seeded PRNG (Mulberry32)
  * Ensures identical seeds produce identical mazes, spawns, and replays.
  */
-(function (global) {
+(function initPRNG(global) {
   'use strict';
 
   function createPRNG(seed) {
@@ -35,4 +35,5 @@
   }
 
   global.TankArenaPRNG = { create: createPRNG };
-})(window);
+  global.__tankArenaInitPRNG = initPRNG;
+})(typeof self !== 'undefined' ? self : window);

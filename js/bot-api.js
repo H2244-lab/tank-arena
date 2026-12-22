@@ -5,7 +5,7 @@
  * - Automatically strips markdown code fences when pasting directly from ChatGPT/Claude/Gemini/DeepSeek
  * - Isolates runtime errors & tracks per-tick think latency
  */
-(function (global) {
+(function initBotAPI(global) {
   'use strict';
 
   const STORAGE_KEY = 'tank_arena_custom_bots_v1';
@@ -296,7 +296,7 @@
       ' * 包含 AI 数量: ' + payload.length + ' (' + payload.map((b) => b.name).join(', ') + ')',
       ' * 将此文件放入 tank-arena/bots/builtin_pack.js 覆盖原文件即可分享给他人直接使用！',
       ' */',
-      '(function (global) {',
+      '(function initBotAPI(global) {',
       '  "use strict";',
       '  if (!global.TankArenaBots) return;',
       '  const PACKED_BOTS = ' + json + ';',
@@ -393,4 +393,5 @@
     getAll,
     getById
   };
-})(window);
+  global.__tankArenaInitBotAPI = initBotAPI;
+})(typeof self !== 'undefined' ? self : window);

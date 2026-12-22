@@ -12,7 +12,7 @@
  *   4. homing  : Maze-navigating (BFS) homing missile that hunts the nearest alive tank
  *   5. mine    : Stealth proximity landmine (2 charges, arms after 1.2s, lethal to all)
  */
-(function (global) {
+(function initPhysics(global) {
   'use strict';
 
   const POWERUP_TYPES = Object.freeze([
@@ -317,6 +317,11 @@
       };
     });
 
+    const tankById = Object.create(null);
+    for (let i = 0; i < tanks.length; i++) {
+      tankById[tanks[i].id] = tanks[i];
+    }
+
     return {
       seed,
       simRng,
@@ -326,6 +331,7 @@
       powerupSpawnTimer: CONSTANTS.powerupFirstDelay,
       maze,
       tanks,
+      tankById,
       bullets: [],
       powerups: [],
       mines: [],
@@ -370,8 +376,9 @@
     return c;
   }
 
-  function buildObservation(match, tank) {
-    const activeBullets = countActiveNormalBullets(match, tank.id);
+  function buildObservation(match, tank, sharedSnap) {
+    const bulletCounts = sharedSnap ? sharedSnap.bulletCounts : null;
+    const activeBullets = bulletCounts ? (bulletCounts[tank.id] || 0) : countActiveNormalBullets(match, tank.id);
     const enemies = [];
     for (let i = 0; i < match.tanks.length; i++) {
       const t = match.tanks[i];
@@ -390,12 +397,12 @@
         noSelfDamage: t.noSelfDamage,
         alive: t.alive,
         cooldown: t.cooldown,
-        activeBullets: countActiveNormalBullets(match, t.id),
+        activeBullets: bulletCounts ? (bulletCounts[t.id] || 0) : countActiveNormalBullets(match, t.id),
         weapon: t.weapon ? { type: t.weapon.type, charges: t.weapon.charges } : null
       });
     }
 
-    const bullets = match.bullets.map((b) => ({
+    const bullets = sharedSnap ? sharedSnap.bullets.slice() : match.bullets.map((b) => ({
       id: b.id,
       ownerId: b.ownerId,
       kind: b.kind,
@@ -413,7 +420,7 @@
       targetId: b.homingTargetId || null
     }));
 
-    const powerups = match.powerups.map((p) => ({
+    const powerups = sharedSnap ? sharedSnap.powerups.slice() : match.powerups.map((p) => ({
       id: p.id,
       type: p.type,
       x: p.x,
@@ -421,7 +428,7 @@
       radius: p.radius
     }));
 
-    const mines = match.mines.map((m) => ({
+    const mines = sharedSnap ? sharedSnap.mines.slice() : match.mines.map((m) => ({
       id: m.id,
       ownerId: m.ownerId,
       x: m.x,
@@ -569,7 +576,7 @@
     victim.weapon = null;
     victim.isStuck = false;
     victim.stuckTime = 0;
-    const killer = match.tanks.find((t) => t.id === killerId);
+    const killer = match.tankById ? match.tankById[killerId] : match.tanks.find((t) => t.id === killerId);
     if (killer) {
       if (killer.id === victim.id) killer.suicides++;
       else killer.kills++;
@@ -665,7 +672,7 @@
   }
 
   function resolveLaserBeam(match, pl) {
-    const owner = match.tanks.find((t) => t.id === pl.ownerId);
+    const owner = match.tankById ? match.tankById[pl.ownerId] : match.tanks.find((t) => t.id === pl.ownerId);
     // Cancel pending laser if the shooter was destroyed while charging
     if (!owner || !owner.alive) return;
 
@@ -900,8 +907,8 @@
 
     // Keep tracking currently locked target as long as it remains alive
     if (b.homingTargetId) {
-      const existing = match.tanks.find((t) => t.id === b.homingTargetId && t.alive);
-      if (existing) {
+      const existing = match.tankById ? match.tankById[b.homingTargetId] : match.tanks.find((t) => t.id === b.homingTargetId);
+      if (existing && existing.alive) {
         bestTarget = existing;
         const tr = clamp(Math.floor(existing.y / cs), 0, match.maze.rows - 1);
         const tc = clamp(Math.floor(existing.x / cs), 0, match.maze.cols - 1);
@@ -1000,8 +1007,9 @@
       }
     }
 
-    // 1. Gather simultaneous actions
+    // 1. Gather simultaneous actions (precompute shared read-only entity snapshots once per tick)
     const actions = new Array(match.tanks.length);
+    let sharedSnap = null;
     for (let i = 0; i < match.tanks.length; i++) {
       const tank = match.tanks[i];
       if (!tank.alive) {
@@ -1017,7 +1025,55 @@
           shoot: !!(inp && inp.shoot)
         };
       } else if (tank.bot && typeof tank.bot.decide === 'function') {
-        const obs = buildObservation(match, tank);
+        if (!sharedSnap) {
+          const bulletCounts = Object.create(null);
+          const bulletsSnap = new Array(match.bullets.length);
+          for (let bi = 0; bi < match.bullets.length; bi++) {
+            const b = match.bullets[bi];
+            if (b.kind === 'normal') {
+              bulletCounts[b.ownerId] = (bulletCounts[b.ownerId] || 0) + 1;
+            }
+            bulletsSnap[bi] = {
+              id: b.id,
+              ownerId: b.ownerId,
+              kind: b.kind,
+              x: b.x,
+              y: b.y,
+              vx: b.vx,
+              vy: b.vy,
+              radius: b.radius,
+              age: b.age,
+              maxAge: b.maxAge,
+              timeLeft: Math.max(0, b.maxAge - b.age),
+              bounces: b.bounces,
+              canHitOwner: b.canHitOwner,
+              locked: !!b.homingLocked,
+              targetId: b.homingTargetId || null
+            };
+          }
+          const powerupsSnap = new Array(match.powerups.length);
+          for (let pi = 0; pi < match.powerups.length; pi++) {
+            const p = match.powerups[pi];
+            powerupsSnap[pi] = { id: p.id, type: p.type, x: p.x, y: p.y, radius: p.radius };
+          }
+          const minesSnap = new Array(match.mines.length);
+          for (let mi = 0; mi < match.mines.length; mi++) {
+            const m = match.mines[mi];
+            minesSnap[mi] = {
+              id: m.id,
+              ownerId: m.ownerId,
+              x: m.x,
+              y: m.y,
+              radius: m.radius,
+              triggerRadius: CONSTANTS.mineTriggerRadius,
+              armed: m.armed,
+              age: m.age,
+              timeLeft: Math.max(0, m.maxAge - m.age)
+            };
+          }
+          sharedSnap = { bulletCounts, bullets: bulletsSnap, powerups: powerupsSnap, mines: minesSnap };
+        }
+        const obs = buildObservation(match, tank, sharedSnap);
         actions[i] = global.TankArenaBots.safeInvoke(tank, obs);
       } else {
         actions[i] = { throttle: 0, turn: 0, shoot: false };
@@ -1152,7 +1208,7 @@
       const stillCharging = [];
       for (let i = 0; i < match.pendingLasers.length; i++) {
         const pl = match.pendingLasers[i];
-        const owner = match.tanks.find((t) => t.id === pl.ownerId);
+        const owner = match.tankById ? match.tankById[pl.ownerId] : match.tanks.find((t) => t.id === pl.ownerId);
         if (!owner || !owner.alive) continue;
         pl.timer -= dt;
         if (pl.timer <= 0) {
@@ -1423,4 +1479,5 @@
     normalizeAngle,
     clamp
   };
-})(window);
+  global.__tankArenaInitPhysics = initPhysics;
+})(typeof self !== 'undefined' ? self : window);

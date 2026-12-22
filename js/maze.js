@@ -5,7 +5,7 @@
  * - Strategic loop carving (~22% interior walls removed) for tactical flanks & ricochets
  * - Exposes exact wall segments, Minkowski AABBs, and cell adjacency grid for AI bots
  */
-(function (global) {
+(function initMaze(global) {
   'use strict';
 
   const MAP_PRESETS = {
@@ -220,4 +220,5 @@
     generate: generateMaze,
     pickSpawnPoints
   };
-})(window);
+  global.__tankArenaInitMaze = initMaze;
+})(typeof self !== 'undefined' ? self : window);
