@@ -277,6 +277,7 @@
 
     const tanks = participants.map((p, idx) => {
       const sp = spawns[idx] || { x: maze.cellSize * 0.5, y: maze.cellSize * 0.5, angle: 0 };
+      const maxHp = clamp(Math.round(Number(p.maxHp) || 1), 1, 4);
       return {
         id: p.id,
         name: p.name,
@@ -290,6 +291,11 @@
         vy: 0,
         angle: sp.angle,
         radius: CONSTANTS.tankRadius,
+        hp: maxHp,
+        maxHp,
+        noSelfDamage: !!p.noSelfDamage,
+        damageGrace: 0,
+        hitFlash: 0,
         alive: true,
         cooldown: 0.35,
         weapon: null, // null | { type, charges }
@@ -379,6 +385,9 @@
         vy: t.vy,
         angle: t.angle,
         radius: t.radius,
+        hp: t.hp,
+        maxHp: t.maxHp,
+        noSelfDamage: t.noSelfDamage,
         alive: t.alive,
         cooldown: t.cooldown,
         activeBullets: countActiveNormalBullets(match, t.id),
@@ -442,6 +451,9 @@
         angle: tank.angle,
         radius: tank.radius,
         barrelLength: CONSTANTS.barrelLength,
+        hp: tank.hp,
+        maxHp: tank.maxHp,
+        noSelfDamage: tank.noSelfDamage,
         alive: tank.alive,
         cooldown: tank.cooldown,
         ammoLeft: Math.max(0, CONSTANTS.maxAmmo - activeBullets),
@@ -487,6 +499,22 @@
       });
     } else if (type === 'pickup') {
       match.effects.push({ type: 'ring', x, y, color, age: 0, maxAge: 0.32, maxRadius: 24 });
+    } else if (type === 'hit_armor') {
+      match.effects.push({ type: 'ring', x, y, color: '#F59E0B', age: 0, maxAge: 0.28, maxRadius: 24 });
+      for (let i = 0; i < 8; i++) {
+        const a = (Math.PI * 2 * i) / 8 + 0.2;
+        const spd = 55 + (i % 3) * 28;
+        match.effects.push({
+          type: 'spark',
+          x, y,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd,
+          color: i % 2 === 0 ? '#FFFFFF' : (color || '#F59E0B'),
+          size: 2.6,
+          age: 0,
+          maxAge: 0.24
+        });
+      }
     } else if (type === 'lock_ring') {
       match.effects.push({ type: 'ring', x, y, color: color || '#0284C7', age: 0, maxAge: 0.28, maxRadius: 18 });
     } else if (type === 'homing_smoke') {
@@ -508,9 +536,35 @@
     }
   }
 
+  function damageTank(match, victim, killerId) {
+    if (!victim || !victim.alive) return false;
+    if (victim.noSelfDamage && killerId === victim.id) return false;
+    if (victim.damageGrace > 0) return false;
+
+    victim.hp = Math.max(0, (victim.hp || 1) - 1);
+    if (victim.hp > 0) {
+      victim.damageGrace = 0.25;
+      victim.hitFlash = 0.26;
+      match.events.push({
+        type: 'tank_hit',
+        victimId: victim.id,
+        killerId,
+        hp: victim.hp,
+        maxHp: victim.maxHp,
+        x: victim.x,
+        y: victim.y
+      });
+      spawnEffect(match, 'hit_armor', victim.x, victim.y, victim.color);
+      return false;
+    }
+    killTank(match, victim, killerId);
+    return true;
+  }
+
   function killTank(match, victim, killerId) {
     if (!victim.alive) return;
     victim.alive = false;
+    victim.hp = 0;
     victim.deathTick = match.tick;
     victim.weapon = null;
     victim.isStuck = false;
@@ -563,7 +617,7 @@
       if (!t.alive) continue;
       const d = Math.hypot(t.x - mine.x, t.y - mine.y);
       if (d <= CONSTANTS.mineBlastRadius + t.radius) {
-        killTank(match, t, mine.ownerId);
+        damageTank(match, t, mine.ownerId);
       }
     }
   }
@@ -616,17 +670,17 @@
     if (!owner || !owner.alive) return;
 
     const segments = pl.segments;
-    const killedIds = new Set();
+    const hitIds = new Set();
     for (let s = 0; s < segments.length; s++) {
       const sg = segments[s];
       for (let i = 0; i < match.tanks.length; i++) {
         const t = match.tanks[i];
-        if (!t.alive || killedIds.has(t.id)) continue;
-        if (t.id === pl.ownerId && sg.bounce === 0 && !pl.reflectedAtMuzzle) continue;
+        if (!t.alive || hitIds.has(t.id)) continue;
+        if (t.id === pl.ownerId && (t.noSelfDamage || (sg.bounce === 0 && !pl.reflectedAtMuzzle))) continue;
         const dSq = distSqPointToSegment(t.x, t.y, sg.x1, sg.y1, sg.x2, sg.y2);
         if (dSq <= (t.radius + 2.0) * (t.radius + 2.0)) {
-          killedIds.add(t.id);
-          killTank(match, t, pl.ownerId);
+          hitIds.add(t.id);
+          damageTank(match, t, pl.ownerId);
         }
       }
     }
@@ -861,6 +915,7 @@
       for (let i = 0; i < match.tanks.length; i++) {
         const t = match.tanks[i];
         if (!t.alive) continue;
+        if (t.id === b.ownerId && t.noSelfDamage) continue;
         const tr = clamp(Math.floor(t.y / cs), 0, match.maze.rows - 1);
         const tc = clamp(Math.floor(t.x / cs), 0, match.maze.cols - 1);
         const step = bfsMazeNextCell(match.maze, br, bc, tr, tc);
@@ -977,6 +1032,8 @@
 
       const act = actions[i];
       if (tank.cooldown > 0) tank.cooldown = Math.max(0, tank.cooldown - dt);
+      if (tank.damageGrace > 0) tank.damageGrace = Math.max(0, tank.damageGrace - dt);
+      if (tank.hitFlash > 0) tank.hitFlash = Math.max(0, tank.hitFlash - dt);
 
       tank.angle = normalizeAngle(tank.angle + act.turn * CONSTANTS.turnSpeed * dt);
 
@@ -1122,6 +1179,7 @@
           for (let i = 0; i < match.tanks.length; i++) {
             const t = match.tanks[i];
             if (!t.alive) continue;
+            if (t.id === mn.ownerId && t.noSelfDamage) continue;
             if (Math.hypot(t.x - mn.x, t.y - mn.y) <= CONSTANTS.mineTriggerRadius) {
               triggered = true;
               break;
@@ -1192,7 +1250,7 @@
         for (let t = 0; t < match.tanks.length; t++) {
           const tank = match.tanks[t];
           if (!tank.alive) continue;
-          if (tank.id === b.ownerId && !b.canHitOwner) continue;
+          if (tank.id === b.ownerId && (!b.canHitOwner || tank.noSelfDamage)) continue;
           const hitRad = tank.radius + b.radius - 1.0;
           const dSq = distSqPointToSegment(tank.x, tank.y, b.x, b.y, segEndX, segEndY);
           if (dSq <= hitRad * hitRad) {
@@ -1205,7 +1263,7 @@
         }
 
         if (hitTank) {
-          killTank(match, hitTank, b.ownerId);
+          damageTank(match, hitTank, b.ownerId);
           if (b.kind === 'frag') {
             b.x = hitTank.x;
             b.y = hitTank.y;

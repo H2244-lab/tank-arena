@@ -486,6 +486,35 @@ button, input, select, textarea {
   flex-shrink: 0;
 }
 
+.tank-hp-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tank-hp-pill.low {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
+}
+
+.tank-shield-pill {
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border: 1px solid #bae6fd;
+  flex-shrink: 0;
+}
+
 .tank-stuck-pill {
   font-size: 10px;
   font-weight: 800;
@@ -726,6 +755,18 @@ button, input, select, textarea {
   white-space: nowrap;
 }
 
+.score-card-buff {
+  font-size: 10px;
+  font-weight: 800;
+  color: #b45309;
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  padding: 0 5px;
+  border-radius: 999px;
+  white-space: nowrap;
+  line-height: 1.45;
+}
+
 .score-card-right {
   display: flex;
   flex-direction: column;
@@ -778,7 +819,7 @@ button, input, select, textarea {
 }
 
 .modal-card.modal-narrow {
-  max-width: 640px;
+  max-width: 720px;
 }
 
 .modal-header {
@@ -1022,21 +1063,20 @@ button, input, select, textarea {
   resize: vertical;
 }
 
-/* Roster Checkboxes */
+/* Roster Checkboxes & Per-Bot Buff Panel */
 .roster-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 8px;
 }
 
 .roster-card {
   display: flex;
-  align-items: center;
+  flex-direction: column;
   gap: 8px;
   padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
-  cursor: pointer;
   background: #ffffff;
   transition: border-color 0.14s, background 0.14s;
 }
@@ -1050,8 +1090,138 @@ button, input, select, textarea {
   background: #f0f7ff;
 }
 
-.roster-card input[type="checkbox"] {
+.roster-card.is-buffed {
+  border-color: #f59e0b;
+}
+
+.roster-card-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roster-card-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.roster-card-check input[type="checkbox"] {
   accent-color: var(--accent-blue);
+  flex-shrink: 0;
+}
+
+.roster-card-name {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.roster-buff-btn {
+  flex-shrink: 0;
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.roster-buff-btn.buff-active {
+  background: #fef3c7;
+  border-color: #f59e0b;
+  color: #92400e;
+  font-weight: 800;
+}
+
+.roster-buff-btn.buff-open {
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
+}
+
+.roster-buff-panel {
+  border-top: 1px dashed var(--border-strong);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.buff-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.buff-row-between {
+  justify-content: space-between;
+}
+
+.buff-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.buff-hp-group {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  flex: 1;
+}
+
+.buff-hp-pill {
+  border: 1px solid var(--border-strong);
+  background: #ffffff;
+  color: var(--text-primary);
+  border-radius: 5px;
+  padding: 3px 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s;
+}
+
+.buff-hp-pill:hover {
+  background: #f1f5f9;
+}
+
+.buff-hp-pill.active {
+  background: #10b981;
+  border-color: #059669;
+  color: #ffffff;
+}
+
+.buff-checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.buff-checkbox-label input[type="checkbox"] {
+  accent-color: #0284c7;
+}
+
+.buff-reset-btn {
+  border: none;
+  background: transparent;
+  color: #64748b;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+  text-decoration: underline;
+}
+
+.buff-reset-btn:hover {
+  color: #dc2626;
 }
 
 /* History Table */

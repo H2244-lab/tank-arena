@@ -98,6 +98,55 @@
   // ==================== APP STATE ====================
   Bots.loadCustomBots();
 
+  const BUFF_STORAGE_KEY = 'tank_arena_bot_buffs_v1';
+
+  function loadBotBuffs() {
+    try {
+      const raw = global.localStorage.getItem(BUFF_STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveBotBuffs(map) {
+    try {
+      global.localStorage.setItem(BUFF_STORAGE_KEY, JSON.stringify(map));
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  function normalizeBuff(raw) {
+    const hp = Math.max(1, Math.min(4, Math.round(Number(raw && raw.maxHp) || 1)));
+    return { maxHp: hp, noSelfDamage: !!(raw && raw.noSelfDamage) };
+  }
+
+  function getBotBuff(id) {
+    return normalizeBuff(state.botBuffs[id]);
+  }
+
+  function setBotBuff(id, patch) {
+    const cur = getBotBuff(id);
+    const next = normalizeBuff({ ...cur, ...patch });
+    if (next.maxHp === 1 && !next.noSelfDamage) {
+      delete state.botBuffs[id];
+    } else {
+      state.botBuffs[id] = next;
+    }
+    saveBotBuffs(state.botBuffs);
+    return next;
+  }
+
+  function formatBuffSummary(buff) {
+    const parts = [];
+    if (buff.maxHp > 1) parts.push(`${buff.maxHp}血`);
+    if (buff.noSelfDamage) parts.push('免自伤');
+    return parts.join('·');
+  }
+
   const state = {
     mode: 'ai-arena', // 'ai-arena' | 'human-vs-ai' | 'pvp'
     mapPreset: 'small',
@@ -107,6 +156,8 @@
     paused: false,
     showDebug: false,
     powerupsEnabled: true,
+    botBuffs: loadBotBuffs(),
+    expandedBuffBotId: null,
 
     aiRosterIds: Bots.getAll().map((b) => b.id),
     humanVsAi: {
@@ -219,11 +270,14 @@
       }
       return ids.map((id) => {
         const b = Bots.getById(id);
+        const buff = getBotBuff(id);
         return {
           id: b.id,
           name: b.name,
           color: b.color,
           isHuman: false,
+          maxHp: buff.maxHp,
+          noSelfDamage: buff.noSelfDamage,
           bot: b
         };
       });
@@ -237,6 +291,8 @@
           color: state.humanVsAi.humanColor || '#111827',
           isHuman: true,
           controlScheme: state.humanVsAi.humanScheme || 'wasd',
+          maxHp: 1,
+          noSelfDamage: false,
           bot: null
         }
       ];
@@ -247,7 +303,16 @@
       }
       botIds.forEach((id) => {
         const b = Bots.getById(id);
-        list.push({ id: b.id, name: b.name, color: b.color, isHuman: false, bot: b });
+        const buff = getBotBuff(id);
+        list.push({
+          id: b.id,
+          name: b.name,
+          color: b.color,
+          isHuman: false,
+          maxHp: buff.maxHp,
+          noSelfDamage: buff.noSelfDamage,
+          bot: b
+        });
       });
       return list;
     }
@@ -262,12 +327,23 @@
         color: p.color,
         isHuman: true,
         controlScheme: p.scheme,
+        maxHp: 1,
+        noSelfDamage: false,
         bot: null
       });
     }
     state.pvp.aiBotIds.filter((id) => !!Bots.getById(id)).forEach((id) => {
       const b = Bots.getById(id);
-      list.push({ id: b.id, name: b.name, color: b.color, isHuman: false, bot: b });
+      const buff = getBotBuff(id);
+      list.push({
+        id: b.id,
+        name: b.name,
+        color: b.color,
+        isHuman: false,
+        maxHp: buff.maxHp,
+        noSelfDamage: buff.noSelfDamage,
+        bot: b
+      });
     });
     return list;
   }
@@ -470,6 +546,12 @@
     const html = state.match.tanks.map((t) => {
       const killBadge = t.kills > 0 ? `K${t.kills}` : '';
       const humanTag = t.isHuman ? `<span class="tank-row-tag">真人</span>` : '';
+      const hpTag = t.alive && t.maxHp > 1
+        ? `<span class="tank-hp-pill ${t.hp === 1 ? 'low' : ''}" title="剩余血量 ${t.hp}/${t.maxHp}">❤${t.hp}/${t.maxHp}</span>`
+        : '';
+      const shieldTag = t.noSelfDamage
+        ? `<span class="tank-shield-pill" title="不会被自己的子弹/道具误伤">免自伤</span>`
+        : '';
       const wDef = t.alive && t.weapon ? Engine.POWERUP_MAP[t.weapon.type] : null;
       const weaponTag = wDef
         ? `<span class="tank-weapon-pill" style="background:${wDef.color}">${wDef.label}${t.weapon.charges > 1 ? '×' + t.weapon.charges : ''}</span>`
@@ -481,7 +563,7 @@
       return `
         <div class="tank-row ${t.alive ? '' : 'is-out'}">
           <div class="tank-row-icon">${Renderer.makeTankSVG(t.color, 26)}</div>
-          <div class="tank-row-name" style="color:${t.color}"><span class="tank-row-name-text">${escapeHtml(t.name)}</span>${humanTag}${weaponTag}${stuckTag}${errTag}</div>
+          <div class="tank-row-name" style="color:${t.color}"><span class="tank-row-name-text">${escapeHtml(t.name)}</span>${humanTag}${hpTag}${shieldTag}${weaponTag}${stuckTag}${errTag}</div>
           <div class="tank-row-kills">${killBadge}</div>
           <div class="tank-row-state ${t.alive ? 'alive' : 'out'}">${t.alive ? 'ALIVE' : 'OUT'}</div>
         </div>
@@ -509,11 +591,13 @@
     const html = participants.map((p) => {
       const entry = state.stats.entries[p.id] || { wins: 0, kills: 0, suicides: 0 };
       const pct = state.stats.gamesPlayed > 0 ? ((entry.wins / g) * 100).toFixed(1) : '0.0';
+      const buffText = formatBuffSummary({ maxHp: p.maxHp || 1, noSelfDamage: !!p.noSelfDamage });
       return `
         <div class="score-card">
           <div class="score-card-left">
             ${Renderer.makeTankSVG(p.color, 34)}
             <div class="score-card-name" style="color:${p.color}">${escapeHtml(p.name)}</div>
+            ${buffText ? `<div class="score-card-buff">⚡ ${buffText}</div>` : ''}
           </div>
           <div class="score-card-right">
             <div class="score-card-wins">${entry.wins}</div>
@@ -609,8 +693,8 @@
       state.roundBannerTimer = effectiveSpeed >= 4 ? 0.45 : 1.5;
     }
 
-    // Update lightweight sidebar only when status/kills/weapon/stuck change
-    const hash = state.match.tanks.map((t) => `${t.alive ? 1 : 0}:${t.kills}:${t.errorCount}:${t.isStuck ? 1 : 0}:${t.weapon ? t.weapon.type + t.weapon.charges : ''}`).join('|');
+    // Update lightweight sidebar only when status/hp/kills/weapon/stuck change
+    const hash = state.match.tanks.map((t) => `${t.alive ? 1 : 0}:${t.hp}/${t.maxHp}:${t.noSelfDamage ? 1 : 0}:${t.kills}:${t.errorCount}:${t.isStuck ? 1 : 0}:${t.weapon ? t.weapon.type + t.weapon.charges : ''}`).join('|');
     if (hash !== lastTankStateHash) {
       lastTankStateHash = hash;
       renderSidebarTanks();
@@ -973,130 +1057,222 @@
   });
 
   // ==================== SETUP / ROSTER MODAL ====================
-  function openSetupModal() {
+  function renderBotRosterCards(allBots, selectedIds, inputName) {
+    return `<div class="roster-grid">
+      ${allBots.map((b) => {
+        const checked = selectedIds.includes(b.id);
+        const buff = getBotBuff(b.id);
+        const summary = formatBuffSummary(buff);
+        const expanded = state.expandedBuffBotId === b.id;
+        return `
+          <div class="roster-card ${checked ? 'selected' : ''} ${summary ? 'is-buffed' : ''}" data-roster-bot="${b.id}">
+            <div class="roster-card-main">
+              <label class="roster-card-check">
+                <input type="checkbox" name="${inputName}" value="${b.id}" ${checked ? 'checked' : ''} />
+                <span class="color-dot" style="background:${b.color}"></span>
+                <span class="roster-card-name">${escapeHtml(b.name)}</span>
+              </label>
+              <button type="button" class="btn btn-sm roster-buff-btn ${summary ? 'buff-active' : ''} ${expanded ? 'buff-open' : ''}" data-toggle-buff="${b.id}" title="自定义血量与防误伤加强">
+                ${summary ? `⚡ ${summary}` : '加强'}
+              </button>
+            </div>
+            ${expanded ? `
+              <div class="roster-buff-panel">
+                <div class="buff-row">
+                  <span class="buff-label">血量</span>
+                  <div class="buff-hp-group">
+                    ${[1, 2, 3, 4].map((hpVal) => `
+                      <button type="button" class="buff-hp-pill ${buff.maxHp === hpVal ? 'active' : ''}" data-set-hp-bot="${b.id}" data-set-hp="${hpVal}">${hpVal}血</button>
+                    `).join('')}
+                  </div>
+                </div>
+                <div class="buff-row buff-row-between">
+                  <label class="buff-checkbox-label">
+                    <input type="checkbox" data-set-noself-bot="${b.id}" ${buff.noSelfDamage ? 'checked' : ''} />
+                    <span>不会被自己子弹误伤</span>
+                  </label>
+                  ${summary ? `<button type="button" class="buff-reset-btn" data-reset-buff-bot="${b.id}">还原</button>` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
+      }).join('')}
+    </div>`;
+  }
+
+  function renderSetupModalBody(draftSelections) {
     const body = $('setupModalBody');
     const allBots = Bots.getAll();
 
     if (state.mode === 'ai-arena') {
+      const selIds = (draftSelections && draftSelections.aiRosterIds) || state.aiRosterIds;
+      const seasonVal = (draftSelections && draftSelections.seasonName !== undefined) ? draftSelections.seasonName : state.seasonName;
+      const targetVal = (draftSelections && draftSelections.targetGames !== undefined) ? draftSelections.targetGames : state.targetGames;
       $('setupModalTitle').textContent = '观看 AI 对战 — 阵容与赛制设置';
       body.innerHTML = `
         <div class="form-grid">
           <div class="form-row-2">
             <div>
               <label class="field-label" for="setupSeason">赛事标题</label>
-              <input id="setupSeason" class="text-input" value="${escapeHtml(state.seasonName)}" />
+              <input id="setupSeason" class="text-input" value="${escapeHtml(seasonVal)}" />
             </div>
             <div>
               <label class="field-label" for="setupTargetGames">展示目标总局数</label>
-              <input id="setupTargetGames" class="text-input" type="number" min="10" max="5000" value="${state.targetGames}" />
+              <input id="setupTargetGames" class="text-input" type="number" min="10" max="5000" value="${targetVal}" />
             </div>
           </div>
           <div>
-            <label class="field-label">勾选参赛 AI 算法（建议 2~6 辆）</label>
+            <label class="field-label">勾选参赛 AI 算法（建议 2~6 辆 · 点右侧「加强」可单独调血量与免自伤）</label>
             ${allBots.length === 0
               ? '<div style="font-size:12.5px;color:#8c95a6;padding:12px;border:1px dashed #cbd2dd;border-radius:8px;text-align:center;">暂无已接入的 AI 算法，请先点击右上角「+ AI 算法库」添加</div>'
-              : `<div class="roster-grid">
-                  ${allBots.map((b) => {
-                    const checked = state.aiRosterIds.includes(b.id);
-                    return `
-                      <label class="roster-card ${checked ? 'selected' : ''}">
-                        <input type="checkbox" name="aiRosterCheck" value="${b.id}" ${checked ? 'checked' : ''} />
-                        <span class="color-dot" style="background:${b.color}"></span>
-                        <span style="font-size:13px;font-weight:700;">${escapeHtml(b.name)}</span>
-                      </label>
-                    `;
-                  }).join('')}
-                </div>`
+              : renderBotRosterCards(allBots, selIds, 'aiRosterCheck')
             }
           </div>
         </div>
       `;
     } else if (state.mode === 'human-vs-ai') {
+      const selIds = (draftSelections && draftSelections.hvaBotIds) || state.humanVsAi.botIds;
+      const humanName = (draftSelections && draftSelections.humanName !== undefined) ? draftSelections.humanName : state.humanVsAi.humanName;
+      const humanScheme = (draftSelections && draftSelections.humanScheme !== undefined) ? draftSelections.humanScheme : state.humanVsAi.humanScheme;
       $('setupModalTitle').textContent = '人机对战 — 选择你的操控与 AI 对手';
       body.innerHTML = `
         <div class="form-grid">
           <div class="form-row-2">
             <div>
               <label class="field-label" for="setupHumanName">玩家名称</label>
-              <input id="setupHumanName" class="text-input" value="${escapeHtml(state.humanVsAi.humanName)}" />
+              <input id="setupHumanName" class="text-input" value="${escapeHtml(humanName)}" />
             </div>
             <div>
               <label class="field-label" for="setupHumanScheme">操控键位</label>
               <select id="setupHumanScheme" class="select-input">
-                <option value="wasd" ${state.humanVsAi.humanScheme === 'wasd' ? 'selected' : ''}>WASD 移动 + Space 开炮</option>
-                <option value="arrows" ${state.humanVsAi.humanScheme === 'arrows' ? 'selected' : ''}>方向键 ↑↓←→ 移动 + Enter/M 开炮</option>
+                <option value="wasd" ${humanScheme === 'wasd' ? 'selected' : ''}>WASD 移动 + Space 开炮</option>
+                <option value="arrows" ${humanScheme === 'arrows' ? 'selected' : ''}>方向键 ↑↓←→ 移动 + Enter/M 开炮</option>
               </select>
             </div>
           </div>
           <div>
-            <label class="field-label">选择 AI 对手（可多选 1~5 个，含你导入的外部大模型算法）</label>
+            <label class="field-label">选择 AI 对手（可多选 1~5 个 · 点右侧「加强」可调血量与免自伤）</label>
             ${allBots.length === 0
               ? '<div style="font-size:12.5px;color:#8c95a6;padding:12px;border:1px dashed #cbd2dd;border-radius:8px;text-align:center;">暂无已接入的 AI 算法，请先点击右上角「+ AI 算法库」添加</div>'
-              : `<div class="roster-grid">
-                  ${allBots.map((b) => {
-                    const checked = state.humanVsAi.botIds.includes(b.id);
-                    return `
-                      <label class="roster-card ${checked ? 'selected' : ''}">
-                        <input type="checkbox" name="hvaBotCheck" value="${b.id}" ${checked ? 'checked' : ''} />
-                        <span class="color-dot" style="background:${b.color}"></span>
-                        <span style="font-size:13px;font-weight:700;">${escapeHtml(b.name)}</span>
-                      </label>
-                    `;
-                  }).join('')}
-                </div>`
+              : renderBotRosterCards(allBots, selIds, 'hvaBotCheck')
             }
           </div>
         </div>
       `;
     } else {
+      const selIds = (draftSelections && draftSelections.pvpAiIds) || state.pvp.aiBotIds;
+      const pvpCount = (draftSelections && draftSelections.pvpCount !== undefined) ? draftSelections.pvpCount : state.pvp.playerCount;
+      const p1Name = (draftSelections && draftSelections.p1Name !== undefined) ? draftSelections.p1Name : state.pvp.players[0].name;
+      const p2Name = (draftSelections && draftSelections.p2Name !== undefined) ? draftSelections.p2Name : state.pvp.players[1].name;
       $('setupModalTitle').textContent = '真人本地对战 — 玩家人数与混战设置';
       body.innerHTML = `
         <div class="form-grid">
           <div>
             <label class="field-label" for="setupPvpCount">同屏真人玩家数量</label>
             <select id="setupPvpCount" class="select-input">
-              <option value="2" ${state.pvp.playerCount === 2 ? 'selected' : ''}>2 人对战（P1: WASD+Space  vs  P2: ↑↓←→+Enter/M）</option>
-              <option value="3" ${state.pvp.playerCount === 3 ? 'selected' : ''}>3 人混战（P1: WASD+Space  vs  P2: ↑↓←→+Enter  vs  P3: IJKL+U）</option>
+              <option value="2" ${pvpCount === 2 ? 'selected' : ''}>2 人对战（P1: WASD+Space  vs  P2: ↑↓←→+Enter/M）</option>
+              <option value="3" ${pvpCount === 3 ? 'selected' : ''}>3 人混战（P1: WASD+Space  vs  P2: ↑↓←→+Enter  vs  P3: IJKL+U）</option>
             </select>
           </div>
           <div class="form-row-2">
             <div>
               <label class="field-label" for="setupP1Name">玩家 1 名称 (WASD + Space)</label>
-              <input id="setupP1Name" class="text-input" value="${escapeHtml(state.pvp.players[0].name)}" />
+              <input id="setupP1Name" class="text-input" value="${escapeHtml(p1Name)}" />
             </div>
             <div>
               <label class="field-label" for="setupP2Name">玩家 2 名称 (↑↓←→ + Enter/M)</label>
-              <input id="setupP2Name" class="text-input" value="${escapeHtml(state.pvp.players[1].name)}" />
+              <input id="setupP2Name" class="text-input" value="${escapeHtml(p2Name)}" />
             </div>
           </div>
           <div>
-            <label class="field-label">可选：额外加入 AI 搅局（可不选）</label>
+            <label class="field-label">可选：额外加入 AI 搅局（可不选 · 点「加强」可调血量与免自伤）</label>
             ${allBots.length === 0
               ? '<div style="font-size:12px;color:#8c95a6;padding:8px 10px;border:1px dashed #cbd2dd;border-radius:8px;">当前暂无自定义 AI（真人对战可直接开玩）</div>'
-              : `<div class="roster-grid">
-                  ${allBots.map((b) => {
-                    const checked = state.pvp.aiBotIds.includes(b.id);
-                    return `
-                      <label class="roster-card ${checked ? 'selected' : ''}">
-                        <input type="checkbox" name="pvpAiCheck" value="${b.id}" ${checked ? 'checked' : ''} />
-                        <span class="color-dot" style="background:${b.color}"></span>
-                        <span style="font-size:13px;font-weight:700;">${escapeHtml(b.name)}</span>
-                      </label>
-                    `;
-                  }).join('')}
-                </div>`
+              : renderBotRosterCards(allBots, selIds, 'pvpAiCheck')
             }
           </div>
         </div>
       `;
     }
 
-    body.querySelectorAll('.roster-card input[type="checkbox"]').forEach((cb) => {
+    function captureSetupDraft() {
+      if (state.mode === 'ai-arena') {
+        return {
+          aiRosterIds: Array.from(body.querySelectorAll('input[name="aiRosterCheck"]:checked')).map((el) => el.value),
+          seasonName: $('setupSeason') ? $('setupSeason').value : state.seasonName,
+          targetGames: $('setupTargetGames') ? $('setupTargetGames').value : state.targetGames
+        };
+      }
+      if (state.mode === 'human-vs-ai') {
+        return {
+          hvaBotIds: Array.from(body.querySelectorAll('input[name="hvaBotCheck"]:checked')).map((el) => el.value),
+          humanName: $('setupHumanName') ? $('setupHumanName').value : state.humanVsAi.humanName,
+          humanScheme: $('setupHumanScheme') ? $('setupHumanScheme').value : state.humanVsAi.humanScheme
+        };
+      }
+      return {
+        pvpAiIds: Array.from(body.querySelectorAll('input[name="pvpAiCheck"]:checked')).map((el) => el.value),
+        pvpCount: $('setupPvpCount') ? parseInt($('setupPvpCount').value, 10) : state.pvp.playerCount,
+        p1Name: $('setupP1Name') ? $('setupP1Name').value : state.pvp.players[0].name,
+        p2Name: $('setupP2Name') ? $('setupP2Name').value : state.pvp.players[1].name
+      };
+    }
+
+    body.querySelectorAll('.roster-card-check input[type="checkbox"]').forEach((cb) => {
       cb.addEventListener('change', () => {
         cb.closest('.roster-card').classList.toggle('selected', cb.checked);
       });
     });
 
+    body.querySelectorAll('[data-toggle-buff]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = btn.dataset.toggleBuff;
+        const draft = captureSetupDraft();
+        state.expandedBuffBotId = state.expandedBuffBotId === id ? null : id;
+        renderSetupModalBody(draft);
+      });
+    });
+
+    body.querySelectorAll('[data-set-hp-bot]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = btn.dataset.setHpBot;
+        const hp = parseInt(btn.dataset.setHp, 10) || 1;
+        const draft = captureSetupDraft();
+        setBotBuff(id, { maxHp: hp });
+        renderSetupModalBody(draft);
+      });
+    });
+
+    body.querySelectorAll('[data-set-noself-bot]').forEach((cb) => {
+      cb.addEventListener('change', (e) => {
+        e.stopPropagation();
+        const id = cb.dataset.setNoselfBot;
+        const draft = captureSetupDraft();
+        setBotBuff(id, { noSelfDamage: cb.checked });
+        renderSetupModalBody(draft);
+      });
+    });
+
+    body.querySelectorAll('[data-reset-buff-bot]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const id = btn.dataset.resetBuffBot;
+        const draft = captureSetupDraft();
+        setBotBuff(id, { maxHp: 1, noSelfDamage: false });
+        renderSetupModalBody(draft);
+      });
+    });
+  }
+
+  function openSetupModal() {
+    state.expandedBuffBotId = null;
+    renderSetupModalBody();
     openModal('modalSetup');
   }
 

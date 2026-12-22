@@ -159,6 +159,23 @@
     osc.stop(now + 0.09);
   }
 
+  function playArmorHit() {
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime;
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(640, now);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.11);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(c.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
   function playExplosion() {
     const c = ensureContext();
     if (!c) return;
@@ -249,6 +266,8 @@
         playMissileLock();
       } else if (ev.type === 'mine_drop') {
         playMineDrop();
+      } else if (ev.type === 'tank_hit') {
+        playArmorHit();
       } else if (ev.type === 'kill' || ev.type === 'frag_burst' || ev.type === 'mine_blast') {
         playExplosion();
       } else if (ev.type === 'stuck') {

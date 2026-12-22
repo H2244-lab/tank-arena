@@ -540,7 +540,37 @@
       const t = match.tanks[i];
       if (!t.alive) continue;
 
-      drawTankBody(ctx, t.x, t.y, t.angle, t.color, 1, t.weapon);
+      if (t.damageGrace > 0) {
+        ctx.save();
+        ctx.globalAlpha = 0.65 + 0.35 * Math.sin(match.timeElapsed * 55);
+        drawTankBody(ctx, t.x, t.y, t.angle, t.color, 1, t.weapon);
+        ctx.restore();
+      } else {
+        drawTankBody(ctx, t.x, t.y, t.angle, t.color, 1, t.weapon);
+      }
+
+      // Brief golden/white armor hit flash ring when a multi-HP tank absorbs a hit
+      if (t.hitFlash > 0) {
+        const hpAlpha = Math.min(1, t.hitFlash / 0.26);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.radius + 4 + (1 - hpAlpha) * 6, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(245, 158, 11, ${hpAlpha * 0.9})`;
+        ctx.lineWidth = 2.6;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Subtle shield ring accent for no-self-damage buffed tanks
+      if (t.noSelfDamage && !t.isStuck) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, t.radius + 3.2, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(14, 165, 233, 0.38)';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Pulsing stuck-in-place warning halo & badge on canvas
       if (t.isStuck) {
@@ -567,9 +597,10 @@
       }
 
       const wDef = t.weapon && global.TankArenaEngine.POWERUP_MAP[t.weapon.type];
+      const prefix = t.noSelfDamage ? '🛡 ' : '';
       const labelText = wDef
-        ? `${t.name} [${wDef.label}${t.weapon.charges > 1 ? '×' + t.weapon.charges : ''}]`
-        : t.name;
+        ? `${prefix}${t.name} [${wDef.label}${t.weapon.charges > 1 ? '×' + t.weapon.charges : ''}]`
+        : `${prefix}${t.name}`;
 
       const labelY = Math.max(15, t.y - 18);
       ctx.font = '700 12.2px "Inter", "Segoe UI", system-ui, sans-serif';
@@ -578,6 +609,33 @@
       ctx.strokeText(labelText, t.x, labelY);
       ctx.fillStyle = t.color;
       ctx.fillText(labelText, t.x, labelY);
+
+      // Segmented HP pips beneath tank when maxHp > 1
+      if (t.maxHp > 1) {
+        const pipW = 8;
+        const pipH = 4.2;
+        const gap = 2.2;
+        const totalW = t.maxHp * pipW + (t.maxHp - 1) * gap;
+        const startX = t.x - totalW / 2;
+        const pipY = Math.min(maze.height - pipH - 3, t.y + 17.5);
+        ctx.save();
+        // Crisp white backdrop plate for readability over maze walls
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(startX - 2, pipY - 1.5, totalW + 4, pipH + 3, 3);
+        ctx.fill();
+        for (let h = 0; h < t.maxHp; h++) {
+          const px = startX + h * (pipW + gap);
+          ctx.fillStyle = h < t.hp ? (t.hp === 1 ? '#EF4444' : '#10B981') : '#E2E8F0';
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          ctx.roundRect(px, pipY, pipW, pipH, 1.5);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
 
       if (t.isStuck) {
         const warnText = `⚠ 卡死 ${t.stuckTime.toFixed(1)}s`;
